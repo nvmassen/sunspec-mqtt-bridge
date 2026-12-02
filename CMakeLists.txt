@@ -24,10 +24,20 @@ target_compile_options(bridge_warnings INTERFACE
   -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
   $<$<BOOL:${BRIDGE_WERROR}>:-Werror>)
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBMODBUS REQUIRED IMPORTED_TARGET libmodbus)
+find_package(Threads REQUIRED)
+
 add_library(bridge_core STATIC
+  src/modbus_client.cpp
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
-target_link_libraries(bridge_core PRIVATE bridge_warnings)
+target_link_libraries(bridge_core PUBLIC PkgConfig::LIBMODBUS PRIVATE bridge_warnings)
+
+add_library(bridge_sim STATIC
+  sim/simulator.cpp)
+target_include_directories(bridge_sim PUBLIC sim)
+target_link_libraries(bridge_sim PUBLIC bridge_core Threads::Threads PRIVATE bridge_warnings)
 
 include(CTest)
 if(BUILD_TESTING)

@@ -12,9 +12,10 @@ FetchContent_MakeAvailable(googletest json)
 include(GoogleTest)
 
 add_executable(unit_tests
+  client_test.cpp
   sunspec_test.cpp)
 target_link_libraries(unit_tests PRIVATE
-  bridge_core bridge_warnings GTest::gtest_main nlohmann_json::nlohmann_json)
+  bridge_sim bridge_warnings GTest::gtest_main nlohmann_json::nlohmann_json)
 # The official SunSpec model files the decoding tests are checked against.
 target_compile_definitions(unit_tests PRIVATE
   SUNSPEC_MODEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/sunspec")
