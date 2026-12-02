@@ -5,7 +5,27 @@ readings to MQTT. While the broker is down, readings are buffered in SQLite.
 
 A C++17 learning project, built with an AI agent ([CLAUDE.md](CLAUDE.md)).
 
+## Data flow
+
+```mermaid
+flowchart LR
+  inv["SunSpec inverter<br/>Modbus TCP :1502"]
+  subgraph reader["Reader thread"]
+    client["ModbusClient<br/>libmodbus"] --> decode["SunSpec decode"] --> guard["Guard rails<br/>reachability, backoff,<br/>frozen/impossible values"]
+  end
+  queue["Bounded queue"]
+  subgraph publisher["Publisher thread"]
+    buffer["SQLite buffer<br/>newest first"] --> mqtt["MQTT client<br/>QoS 1, delete after PUBACK"]
+  end
+  broker["Mosquitto<br/>readings + retained status"]
+  inv --> client
+  guard --> queue --> buffer
+  mqtt --> broker
+```
+
 ## Build
+
+Needs CMake, pkg-config and libmodbus (`apt install libmodbus-dev` or `brew install libmodbus`).
 
 ```bash
 cmake -S . -B build && cmake --build build && ctest --test-dir build
@@ -15,10 +35,11 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 
 | Choice | Why |
 |---|---|
-| C libraries (POSIX sockets, libmosquitto, SQLite) | What embedded Linux ships; packaged for arm64. |
+| Use a maintained library wherever one exists | Our code is only the domain logic: SunSpec, buffering, guard rails. |
+| libmodbus for client and simulator | Replaced the hand-written socket layer and Modbus client the agent first proposed. |
 | One RAII wrapper per C handle | The destructor closes it on every path; return codes become exceptions. |
+| Drop the Modbus connection after any error except an exception reply | A late reply would otherwise be read as the answer to the next request. |
 | nlohmann/json | Device strings end up in payloads; escaping by hand is error-prone. |
-| Own Modbus TCP client | Only function code 03 is needed; client and simulator share the framing. |
 | Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by `seq`. |
 | Delete from buffer after PUBACK | At-least-once; consumers drop duplicates by `seq`. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
