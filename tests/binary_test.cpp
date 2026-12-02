@@ -111,8 +111,9 @@ TEST(BinaryTest, ConnectsOverTlsWithItsCertificate) {
   test::Subscriber status(broker.uri(), "sunspec/status");
 
   auto args = args_for(inverter, broker);
-  args.insert(args.end(), {"--ca-file", TLS_DIR "/ca.pem", "--client-cert", TLS_DIR "/client.pem",
-                           "--client-key", TLS_DIR "/client.key"});
+  const std::string dir = TLS_DIR;
+  args.insert(args.end(), {"--ca-file", dir + "/ca.pem", "--client-cert", dir + "/client.pem",
+                           "--client-key", dir + "/client.key"});
   const pid_t bridge = start_bridge(args);
   const auto online = status.next(10s);
   ::kill(bridge, SIGTERM);
