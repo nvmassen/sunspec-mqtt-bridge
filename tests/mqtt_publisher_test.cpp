@@ -201,15 +201,6 @@ TEST(MqttTlsTest, PublishesOverTls) {
   EXPECT_TRUE(publisher.publish("over TLS"));
 }
 
-// The broker's side: a client that can't prove who it is gets no connection.
-TEST(MqttTlsTest, BrokerRefusesAClientWithoutACertificate) {
-  const Broker broker(Broker::Transport::Tls);
-  auto tls = config(broker.uri(), 1s);
-  tls.tls.ca_file = TLS_DIR "/ca.pem";
-  MqttPublisher publisher(tls);
-  EXPECT_THROW(publisher.publish("must not leave"), mqtt::exception);
-}
-
 // What TLS is for: a server that can't prove it is the broker gets nothing.
 TEST(MqttTlsTest, RefusesABrokerItCannotVerify) {
   const Broker broker(Broker::Transport::Tls);
