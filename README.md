@@ -25,7 +25,9 @@ flowchart LR
 
 ## Build
 
-Needs CMake, pkg-config, libmodbus, SQLite, protobuf and zstd, plus mosquitto for the tests
+Targets 64-bit Linux, arm64 first (Cortex-A53-class gateways); x86_64 is tested too.
+
+Needs CMake ≥ 3.25, pkg-config, libmodbus, SQLite, protobuf and zstd, plus mosquitto for the tests
 (`apt install libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler libzstd-dev mosquitto`
 or `brew install libmodbus protobuf zstd mosquitto`; macOS ships SQLite).
 
@@ -36,6 +38,10 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 Presets `asan` (AddressSanitizer + UBSan) and `tsan` (ThreadSanitizer) build the same
 tests with runtime checks. Tests run 8 at a time; each publisher test starts its own broker on a
 free port. Static analysis, our files only: `run-clang-tidy -p build/default "$PWD/(src|sim|tests)/"`.
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs every preset with GCC and Clang
+on Ubuntu 24.04, arm64 and x86_64, plus clang-format and clang-tidy 18, the reference versions: newer ones may
+report more.
 
 TSan matches the suppressions in [tests/tsan.supp](tests/tsan.supp) by function name, so it needs
 a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` and put

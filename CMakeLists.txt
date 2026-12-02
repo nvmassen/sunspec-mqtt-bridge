@@ -1,4 +1,5 @@
-cmake_minimum_required(VERSION 3.20)
+# 3.25 for FetchContent_Declare(... SYSTEM).
+cmake_minimum_required(VERSION 3.25)
 project(sunspec_mqtt_bridge LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -13,8 +14,11 @@ set(BRIDGE_SANITIZE "" CACHE STRING "Sanitizers, e.g. 'address,undefined' or 'th
 if(BRIDGE_SANITIZE)
   # Applied to every target, GoogleTest included: mixing instrumented and
   # uninstrumented code gives false reports under TSan.
-  add_compile_options(-fsanitize=${BRIDGE_SANITIZE} -fno-omit-frame-pointer)
-  add_link_options(-fsanitize=${BRIDGE_SANITIZE})
+  # no-recover: by default UBSan prints a report and carries on, so the
+  # test would still pass.
+  add_compile_options(-fsanitize=${BRIDGE_SANITIZE} -fno-sanitize-recover=all
+                      -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${BRIDGE_SANITIZE} -fno-sanitize-recover=all)
 endif()
 
 # Warning flags as an interface target, so they apply to our code only and
@@ -39,7 +43,8 @@ include(FetchContent)
 FetchContent_Declare(SQLiteCpp
   URL https://github.com/SRombauts/SQLiteCpp/archive/refs/tags/3.4.0.tar.gz
   URL_HASH SHA256=9910ad8bc0a821856bd6d9fa7cb0b457883108f2b803700256b451077ed6dc05
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SYSTEM)
 # The system SQLite instead of the copy SQLiteCpp bundles; its lint and
 # install steps are not ours to run.
 set(SQLITECPP_INTERNAL_SQLITE OFF CACHE INTERNAL "")

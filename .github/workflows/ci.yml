@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes its older run pointless; on main,
+# every commit keeps its run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  APT_PACKAGES: >-
+    ninja-build ccache libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler
+    libzstd-dev mosquitto clang-18 clang-tidy-18 clang-format-18 llvm-18 libclang-rt-18-dev
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  linux:
+    name: ${{ matrix.os }} ${{ matrix.compiler.cxx }} ${{ matrix.preset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # arm64 is the target; x86_64 is tested too.
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        compiler:
+          - { cc: gcc, cxx: g++ }
+          - { cc: clang-18, cxx: clang++-18 }
+        preset: [default, asan, tsan]
+    steps:
+      # Actions pinned by commit, so a moved tag can't change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      # TSan maps its shadow memory at fixed addresses; the runner kernel's
+      # mmap randomness can collide with it, on arm64 as on x86_64.
+      - if: matrix.preset == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      # Clang's TSan needs llvm-symbolizer to match tests/tsan.supp by name.
+      - run: echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      # Saved only on main: twelve jobs saving on every push would soon
+      # fill the repository's 10 GB cache and evict main's entries.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ matrix.compiler.cxx }}-${{ matrix.preset }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-${{ matrix.compiler.cxx }}-${{ matrix.preset }}-
+      - run: >-
+          cmake --preset ${{ matrix.preset }} -G Ninja
+          -DCMAKE_C_COMPILER=${{ matrix.compiler.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.compiler.cxx }}
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: cmake --build --preset ${{ matrix.preset }}
+      # A hung broker test fails after 2 minutes instead of using up the job.
+      - run: ctest --preset ${{ matrix.preset }} -j4 --timeout 120
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ matrix.compiler.cxx }}-${{ matrix.preset }}-${{ github.sha }}
+
+  # clang-tidy and clang-format 18 are the reference versions; newer local
+  # versions may report more.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - run: clang-format-18 --dry-run --Werror src/*.?pp sim/*.?pp tests/*.?pp
+      # A build first: clang-tidy needs the generated headers too.
+      - run: >-
+          cmake --preset default -G Ninja -DCMAKE_C_COMPILER=clang-18
+          -DCMAKE_CXX_COMPILER=clang++-18 && cmake --build --preset default
+      - run: run-clang-tidy-18 -quiet -p build/default "$PWD/(src|sim|tests)/"
