@@ -81,12 +81,13 @@ class Broker {
   explicit Broker(Transport transport = Transport::Tcp) : port_(free_port()) {
     if (transport != Transport::Tcp) {
       const std::string cert = transport == Transport::Tls ? "server" : "other-host";
-      // mosquitto takes TLS settings only from a file. Anonymous clients
-      // must be allowed explicitly once a listener is configured.
+      // mosquitto takes TLS settings only from a file. Clients are known by
+      // their certificate, signed by the same CA, not by a user name.
       config_ =
           std::filesystem::temp_directory_path() / ("broker_" + std::to_string(port_) + ".conf");
       std::ofstream(config_) << "listener " << port_ << " 127.0.0.1\n"
                              << "allow_anonymous true\n"
+                             << "require_certificate true\n"
                              << "cafile " TLS_DIR "/ca.pem\n"
                              << "certfile " TLS_DIR "/" << cert << ".pem\n"
                              << "keyfile " TLS_DIR "/" << cert << ".key\n";

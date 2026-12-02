@@ -47,8 +47,11 @@ void MqttPublisher::connect() {
       // Both checks: a certificate from a trusted CA, and one issued for the
       // host in the URI. Either alone lets another server pose as the broker.
       auto ssl = mqtt::ssl_options_builder().enable_server_cert_auth(true).verify(true);
-      if (!config_.ca_file.empty()) {
-        ssl.trust_store(config_.ca_file);
+      if (!config_.tls.ca_file.empty()) {
+        ssl.trust_store(config_.tls.ca_file);
+      }
+      if (!config_.tls.cert_file.empty()) {
+        ssl.key_store(config_.tls.cert_file).private_key(config_.tls.key_file);
       }
       options.set_ssl(ssl.finalize());
     }

@@ -192,20 +192,29 @@ TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
   EXPECT_FALSE(readings.next(100ms)) << "a batch arrived twice";
 }
 
-// A broker whose certificate our test CA signed, for that host.
+// Both sides prove who they are with certificates from the test CA.
 TEST(MqttTlsTest, PublishesOverTls) {
   const Broker broker(Broker::Transport::Tls);
   auto tls = config(broker.uri());
-  tls.ca_file = TLS_DIR "/ca.pem";
+  tls.tls = {TLS_DIR "/ca.pem", TLS_DIR "/client.pem", TLS_DIR "/client.key"};
   MqttPublisher publisher(tls);
   EXPECT_TRUE(publisher.publish("over TLS"));
+}
+
+// The broker's side: a client that can't prove who it is gets no connection.
+TEST(MqttTlsTest, BrokerRefusesAClientWithoutACertificate) {
+  const Broker broker(Broker::Transport::Tls);
+  auto tls = config(broker.uri(), 1s);
+  tls.tls.ca_file = TLS_DIR "/ca.pem";
+  MqttPublisher publisher(tls);
+  EXPECT_THROW(publisher.publish("must not leave"), mqtt::exception);
 }
 
 // What TLS is for: a server that can't prove it is the broker gets nothing.
 TEST(MqttTlsTest, RefusesABrokerItCannotVerify) {
   const Broker broker(Broker::Transport::Tls);
   auto tls = config(broker.uri(), 1s);
-  tls.ca_file = TLS_DIR "/other-ca.pem";
+  tls.tls = {TLS_DIR "/other-ca.pem", TLS_DIR "/client.pem", TLS_DIR "/client.key"};
   MqttPublisher publisher(tls);
   EXPECT_THROW(publisher.publish("must not leave"), mqtt::exception);
 }
@@ -214,7 +223,7 @@ TEST(MqttTlsTest, RefusesABrokerItCannotVerify) {
 TEST(MqttTlsTest, RefusesACertificateForAnotherHost) {
   const Broker broker(Broker::Transport::TlsForOtherHost);
   auto tls = config(broker.uri(), 1s);
-  tls.ca_file = TLS_DIR "/ca.pem";
+  tls.tls = {TLS_DIR "/ca.pem", TLS_DIR "/client.pem", TLS_DIR "/client.key"};
   MqttPublisher publisher(tls);
   EXPECT_THROW(publisher.publish("must not leave"), mqtt::exception);
 }

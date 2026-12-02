@@ -58,6 +58,8 @@ This reads the inverter every 5 s, buffers in `bridge.db`, and every 60 s sends 
 buffered to `sunspec/readings`. Ctrl-C or SIGTERM stops it; unsent readings stay in the file and
 go out on the next run. For a broker over TLS, use `--mqtt ssl://broker.example:8883`; the
 broker's certificate must be for that host and signed by a system CA or the one in `--ca-file`.
+The bridge proves who it is with `--client-cert` and `--client-key`; user names and passwords
+aren't supported, since a password flag would show in the process list.
 A batch is zstd-compressed protobuf ([proto/reading.proto](proto/reading.proto));
 to read one:
 

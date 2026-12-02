@@ -109,6 +109,7 @@ TEST(BinaryTest, RefusesBadSettingsAtStartup) {
       {"--buffer", "/nonexistent/dir/bridge.db"},
       {"--mqtt", "mqtts://127.0.0.1:8883"},  // a scheme that would get no TLS options
       {"--ca-file", TLS_DIR "/ca.pem"},      // with the default tcp:// broker: plain text
+      {"--mqtt", "ssl://127.0.0.1:8883", "--client-cert", TLS_DIR "/client.pem"},  // no key
   };
   for (auto args : bad) {
     args.insert(args.begin(), {"--host", "127.0.0.1", "--max-power-w", "5000"});

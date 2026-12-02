@@ -10,11 +10,15 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 36500
   -subj "/CN=other test CA" -keyout /dev/null -out other-ca.pem
 # server: for the address the tests connect to. other-host: signed by the
 # same CA, but for another host, which a client must refuse just the same.
-for cert in server:IP:127.0.0.1 other-host:DNS:other.example; do
-  name=${cert%%:*}
+# client: what the bridge shows a broker that requires a client certificate.
+for cert in "server|IP:127.0.0.1|serverAuth" "other-host|DNS:other.example|serverAuth" \
+  "client|DNS:bridge|clientAuth"; do
+  IFS='|' read -r name san usage <<EOF2
+$cert
+EOF2
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
     -subj "/CN=$name" -keyout "$name.key" -out "$name.csr"
-  printf 'subjectAltName = %s\nextendedKeyUsage = serverAuth\n' "${cert#*:}" |
+  printf 'subjectAltName = %s\nextendedKeyUsage = %s\n' "$san" "$usage" |
     openssl x509 -req -in "$name.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -days 36500 \
       -extfile /dev/stdin -out "$name.pem"
   rm "$name.csr"
