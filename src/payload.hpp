@@ -24,8 +24,4 @@ std::string encode_reading(const std::string& serial, const sunspec::InverterRea
 std::string encode_batch(const std::vector<Record>& records,
                          std::chrono::system_clock::time_point sent_at);
 
-// The inverse of encode_batch, for consumers and tests. Throws
-// std::runtime_error for anything else.
-sunspec_bridge::Batch decode_batch(const std::string& payload);
-
 }  // namespace bridge

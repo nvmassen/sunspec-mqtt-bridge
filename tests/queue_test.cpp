@@ -32,6 +32,7 @@ TEST(BoundedQueueTest, CloseWakesTheConsumerAfterItDrains) {
     after_close = q.pop_for(10s);
   });
   q.push(1);
+  std::this_thread::sleep_for(50ms);  // so the consumer is waiting when close() comes
   q.close();
   const auto start = std::chrono::steady_clock::now();
   consumer.join();

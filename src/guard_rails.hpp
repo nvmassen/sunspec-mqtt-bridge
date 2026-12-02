@@ -15,12 +15,6 @@ namespace bridge {
 
 using Clock = std::chrono::steady_clock;
 
-enum class Link : std::uint8_t {
-  Online,   // last read succeeded
-  Suspect,  // some reads failed, fewer than the offline threshold
-  Offline,  // no successful read yet, or too many failures in a row
-};
-
 // Tracks consecutive read failures and spaces out reconnect attempts.
 // A Modbus exception reply counts as a success: the device answered.
 class Reachability {
@@ -38,15 +32,13 @@ class Reachability {
   void on_success(Clock::time_point now);
   void on_failure(Clock::time_point now);
 
-  [[nodiscard]] Link state() const;
-  // False while backing off. Before the link is Offline there is no backoff:
-  // the next regular poll may try again.
+  // False while backing off. Before failures_to_offline failures in a row
+  // there is no backoff: the next regular poll may try again.
   [[nodiscard]] bool should_attempt(Clock::time_point now) const;
 
  private:
   Config config_;
   int failures_ = 0;  // in a row; stops counting at failures_to_offline
-  bool succeeded_ = false;
   std::chrono::milliseconds backoff_{0};
   Clock::time_point retry_at_;
 };

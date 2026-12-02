@@ -1,17 +1,17 @@
 #include "payload.hpp"
 
 #include <gtest/gtest.h>
-#include <zstd.h>
 
 #include <chrono>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
-using bridge::decode_batch;
+#include "decode_batch.hpp"
+
 using bridge::encode_batch;
 using bridge::encode_reading;
 using bridge::Record;
+using test::decode_batch;
 namespace ss = bridge::sunspec;
 
 namespace {
@@ -71,27 +71,4 @@ TEST(PayloadTest, LeavesOutARecordThatIsNotAReading) {
       {{2, "\xff not a Reading"}, {1, encode_reading("7E1234", {}, at_ms(5))}}, at_ms(0)));
   ASSERT_EQ(batch.readings_size(), 1);
   EXPECT_EQ(batch.readings(0).time_ms(), 5);
-}
-
-TEST(PayloadTest, RejectsWhatIsNotABatch) {
-  EXPECT_THROW(decode_batch("not zstd"), std::runtime_error);
-  const std::string batch = encode_batch({{1, encode_reading("7E1234", {}, at_ms(0))}}, at_ms(0));
-  EXPECT_THROW(decode_batch(batch.substr(0, batch.size() - 1)), std::runtime_error);  // cut off
-}
-
-// A sender controls the frame header. One that claims 1 TiB must be refused
-// before the decoder allocates for it.
-TEST(PayloadTest, RefusesAForgedContentSize) {
-  // Magic number, then a descriptor for a single segment with an 8-byte
-  // content size, then that size, little-endian.
-  const std::string forged("\x28\xb5\x2f\xfd\xe0\x00\x00\x00\x00\x00\x01\x00\x00", 13);
-  ASSERT_EQ(ZSTD_getFrameContentSize(forged.data(), forged.size()), 1ULL << 40);
-  EXPECT_THROW(decode_batch(forged), std::runtime_error);
-
-  // A size that is wrong but small: zstd itself checks it against the data.
-  std::string longer = encode_batch({{1, encode_reading("7E1234", {}, at_ms(0))}}, at_ms(0));
-  const auto real = ZSTD_getFrameContentSize(longer.data(), longer.size());
-  longer[5] = static_cast<char>(longer[5] + 1);  // the 1-byte content size of a small frame
-  ASSERT_EQ(ZSTD_getFrameContentSize(longer.data(), longer.size()), real + 1);
-  EXPECT_THROW(decode_batch(longer), std::runtime_error);
 }
