@@ -13,10 +13,16 @@ constexpr std::uint16_t kUnimplUint16 = 0xFFFF;
 // them as invalid stops a corrupt register from producing values like 1e30.
 constexpr int kMaxScaleExponent = 10;
 
-// Offsets into the inverter block, relative to kInverterAddress.
+// Register offsets from the start of each block (the ID register).
+// The tests place values at the offsets from the official SunSpec model files.
+namespace co {
+constexpr std::size_t kMn = 2;
+constexpr std::size_t kMd = 18;
+constexpr std::size_t kVr = 42;
+constexpr std::size_t kSn = 50;
+}  // namespace co
+
 namespace inv {
-constexpr std::size_t kId = 0;
-constexpr std::size_t kLength = 1;
 constexpr std::size_t kA = 2;
 constexpr std::size_t kASf = 6;
 constexpr std::size_t kPhVphA = 10;
@@ -112,14 +118,14 @@ CommonBlock decode_common(const std::vector<std::uint16_t>& regs) {
   if (regs.size() < kCommonReadCount) {
     throw DecodeError("common block too short");
   }
-  if (regs[0] != 1 || regs[1] != kCommonLength) {
-    throw DecodeError("not a SunSpec common block (model 1, length 65)");
+  if (regs[0] != 1 || (regs[1] != kCommonLength && regs[1] != kCommonLength + 1)) {
+    throw DecodeError("not a SunSpec common block (model 1, length 65 or 66)");
   }
   return CommonBlock{
-      decode_string(regs, 2, 16),
-      decode_string(regs, 18, 16),
-      decode_string(regs, 42, 8),
-      decode_string(regs, 50, 16),
+      decode_string(regs, co::kMn, 16),
+      decode_string(regs, co::kMd, 16),
+      decode_string(regs, co::kVr, 8),
+      decode_string(regs, co::kSn, 16),
   };
 }
 
@@ -127,11 +133,11 @@ InverterReading decode_inverter(const std::vector<std::uint16_t>& regs) {
   if (regs.size() < kInverterReadCount) {
     throw DecodeError("inverter block too short");
   }
-  const std::uint16_t id = regs[inv::kId];
+  const std::uint16_t id = regs[0];
   if (id != 101 && id != 102 && id != 103) {
     throw DecodeError("not a SunSpec inverter block (model 101/102/103)");
   }
-  if (regs[inv::kLength] != kInverterLength) {
+  if (regs[1] != kInverterLength) {
     throw DecodeError("unexpected inverter block length");
   }
 

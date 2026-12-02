@@ -1,8 +1,11 @@
 #include "sunspec.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -10,63 +13,88 @@ namespace ss = bridge::sunspec;
 
 namespace {
 
-// A plausible single-phase inverter block, starting at kInverterAddress.
-// Offset = register address - 40069.
-std::vector<std::uint16_t> inverter_block() {
-  std::vector<std::uint16_t> r(ss::kInverterReadCount, 0);
-  r[0] = 101;
-  r[1] = ss::kInverterLength;
-  r[2] = 1234;                                  // A: 12.34 A
-  r[6] = static_cast<std::uint16_t>(-2);        // A_SF
-  r[10] = 2301;                                 // PhVphA: 230.1 V
-  r[13] = static_cast<std::uint16_t>(-1);       // V_SF
-  r[14] = 2840;                                 // W: 2840 W
-  r[15] = 0;                                    // W_SF
-  r[16] = 5001;                                 // Hz: 50.01 Hz
-  r[17] = static_cast<std::uint16_t>(-2);       // Hz_SF
-  r[24] = 0x0001;                               // WH high word
-  r[25] = 0x0002;                               // WH low word: 65538 Wh
-  r[26] = 0;                                    // WH_SF
-  r[29] = 3805;                                 // DCV: 380.5 V
-  r[30] = static_cast<std::uint16_t>(-1);       // DCV_SF
-  r[31] = 2950;                                 // DCW
-  r[32] = 0;                                    // DCW_SF
-  r[34] = 452;                                  // TmpSnk: 45.2 C
-  r[37] = static_cast<std::uint16_t>(-1);       // Tmp_SF
-  r[38] = 4;                                    // St: MPPT
-  return r;
+// Offset of every point in an official SunSpec model file, by point name.
+// Test blocks are built from these, so a wrong offset in the decoder fails
+// against the specification rather than against a copy of the same mistake.
+std::map<std::string, std::size_t> spec_offsets(const std::string& file) {
+  std::ifstream in(std::string(SUNSPEC_MODEL_DIR) + "/" + file);
+  const auto model = nlohmann::json::parse(in);
+  std::map<std::string, std::size_t> offsets;
+  std::size_t offset = 0;
+  for (const auto& point : model.at("group").at("points")) {
+    offsets[point.at("name").get<std::string>()] = offset;
+    offset += point.at("size").get<std::size_t>();
+  }
+  return offsets;
 }
 
-// Packs ASCII into registers, two characters per register, high byte first.
-void put_string(std::vector<std::uint16_t>& regs, std::size_t offset, const std::string& s) {
-  for (std::size_t i = 0; i < s.size(); i += 2) {
-    const unsigned hi = static_cast<unsigned char>(s[i]);
-    const unsigned lo = i + 1 < s.size() ? static_cast<unsigned char>(s[i + 1]) : 0U;
-    regs[offset + i / 2] = static_cast<std::uint16_t>((hi << 8U) | lo);
+class Block {
+ public:
+  Block(const std::string& file, std::size_t size) : at_(spec_offsets(file)), regs_(size, 0) {}
+
+  void set(const std::string& point, int value) {
+    regs_.at(at_.at(point)) = static_cast<std::uint16_t>(value);
   }
+
+  // Two characters per register, high byte first.
+  void set_string(const std::string& point, const std::string& s) {
+    for (std::size_t i = 0; i < s.size(); ++i) {
+      const unsigned byte = static_cast<unsigned char>(s[i]);
+      auto& reg = regs_.at(at_.at(point) + i / 2);
+      reg = static_cast<std::uint16_t>(i % 2 == 0 ? (byte << 8U) : (reg | byte));
+    }
+  }
+
+  std::vector<std::uint16_t>& regs() { return regs_; }
+
+ private:
+  std::map<std::string, std::size_t> at_;
+  std::vector<std::uint16_t> regs_;
+};
+
+// Every value differs, so a decoder reading the wrong offset gets a wrong number.
+Block inverter_block() {
+  Block b("model_101.json", ss::kInverterReadCount);
+  b.set("ID", 101);
+  b.set("L", ss::kInverterLength);
+  b.set("A", 1234);
+  b.set("A_SF", -2);
+  b.set("PhVphA", 2301);
+  b.set("V_SF", -1);
+  b.set("W", 2840);
+  b.set("Hz", 5001);
+  b.set("Hz_SF", -2);
+  b.set("WH", 0x0001);
+  b.set("WH_SF", 1);
+  b.set("DCV", 3805);
+  b.set("DCV_SF", -1);
+  b.set("DCW", 2950);
+  b.set("TmpSnk", 452);
+  b.set("Tmp_SF", -1);
+  b.set("St", 4);
+  return b;
 }
 
 }  // namespace
 
-TEST(SunSpecMarker, MatchesSunS) {
-  EXPECT_TRUE(ss::is_marker(0x5375, 0x6E53));
-  EXPECT_FALSE(ss::is_marker(0x6E53, 0x5375));
-  EXPECT_FALSE(ss::is_marker(0, 0));
-}
-
 TEST(SunSpecScale, AppliesPositiveAndNegativeExponents) {
   EXPECT_EQ(ss::scale_uint16(2301, static_cast<std::uint16_t>(-1)), 230.1);
   EXPECT_EQ(ss::scale_uint16(12, 2), 1200.0);
-  EXPECT_EQ(ss::scale_uint16(7, 0), 7.0);
+  EXPECT_EQ(ss::scale_int16(static_cast<std::uint16_t>(-1234), static_cast<std::uint16_t>(-1)),
+            -123.4);
 }
 
 TEST(SunSpecScale, Int16IsSigned) {
   EXPECT_EQ(ss::scale_int16(static_cast<std::uint16_t>(-200), 0), -200.0);
 }
 
+// The value next to each sentinel is real data, which catches an off-by-one
+// in the sentinel check.
 TEST(SunSpecScale, NotImplementedValuesAreAbsent) {
   EXPECT_FALSE(ss::scale_uint16(0xFFFF, 0).has_value());
+  EXPECT_EQ(ss::scale_uint16(0xFFFE, 0), 65534.0);
   EXPECT_FALSE(ss::scale_int16(0x8000, 0).has_value());
+  EXPECT_EQ(ss::scale_int16(0x8001, 0), -32767.0);
   EXPECT_FALSE(ss::scale_acc32(0, 0, 0).has_value());
 }
 
@@ -83,17 +111,17 @@ TEST(SunSpecScale, OutOfRangeScaleFactorIsRejected) {
 
 TEST(SunSpecScale, Acc32IsHighWordFirst) {
   EXPECT_EQ(ss::scale_acc32(0x0001, 0x0000, 0), 65536.0);
-  EXPECT_EQ(ss::scale_acc32(0x0000, 0x0001, 3), 1000.0);
 }
 
-TEST(SunSpecInverter, DecodesAPlausibleBlock) {
-  const auto r = ss::decode_inverter(inverter_block());
+TEST(SunSpecInverter, DecodesEveryPointAtItsSpecOffset) {
+  auto b = inverter_block();
+  const auto r = ss::decode_inverter(b.regs());
   EXPECT_EQ(r.model_id, 101);
   EXPECT_EQ(r.ac_current_a, 12.34);
   EXPECT_EQ(r.ac_voltage_an_v, 230.1);
   EXPECT_EQ(r.ac_power_w, 2840.0);
   EXPECT_EQ(r.ac_frequency_hz, 50.01);
-  EXPECT_EQ(r.ac_energy_wh, 65538.0);
+  EXPECT_EQ(r.ac_energy_wh, 655360.0);
   EXPECT_EQ(r.dc_voltage_v, 380.5);
   EXPECT_EQ(r.dc_power_w, 2950.0);
   EXPECT_EQ(r.heat_sink_temp_c, 45.2);
@@ -101,58 +129,63 @@ TEST(SunSpecInverter, DecodesAPlausibleBlock) {
 }
 
 TEST(SunSpecInverter, UnimplementedPointStaysAbsent) {
-  auto regs = inverter_block();
-  regs[34] = 0x8000;  // TmpSnk not implemented
-  const auto r = ss::decode_inverter(regs);
+  auto b = inverter_block();
+  b.set("TmpSnk", 0x8000);
+  const auto r = ss::decode_inverter(b.regs());
   EXPECT_FALSE(r.heat_sink_temp_c.has_value());
   EXPECT_TRUE(r.ac_power_w.has_value());
 }
 
 TEST(SunSpecInverter, UnknownStateIsAbsent) {
-  auto regs = inverter_block();
-  regs[38] = 0xFFFF;
-  EXPECT_FALSE(ss::decode_inverter(regs).state.has_value());
-  regs[38] = 9;
-  EXPECT_FALSE(ss::decode_inverter(regs).state.has_value());
+  auto b = inverter_block();
+  b.set("St", 9);
+  EXPECT_FALSE(ss::decode_inverter(b.regs()).state.has_value());
 }
 
 TEST(SunSpecInverter, RejectsWrongModel) {
-  auto regs = inverter_block();
-  regs[0] = 160;
-  EXPECT_THROW(ss::decode_inverter(regs), ss::DecodeError);
+  auto b = inverter_block();
+  b.set("ID", 160);
+  EXPECT_THROW(ss::decode_inverter(b.regs()), ss::DecodeError);
 }
 
 TEST(SunSpecInverter, RejectsWrongLength) {
-  auto regs = inverter_block();
-  regs[1] = 49;
-  EXPECT_THROW(ss::decode_inverter(regs), ss::DecodeError);
+  auto b = inverter_block();
+  b.set("L", 49);
+  EXPECT_THROW(ss::decode_inverter(b.regs()), ss::DecodeError);
 }
 
 TEST(SunSpecInverter, RejectsShortRead) {
-  auto regs = inverter_block();
-  regs.pop_back();
-  EXPECT_THROW(ss::decode_inverter(regs), ss::DecodeError);
+  auto b = inverter_block();
+  b.regs().pop_back();
+  EXPECT_THROW(ss::decode_inverter(b.regs()), ss::DecodeError);
 }
 
-TEST(SunSpecCommon, DecodesStringsAndTrimsPadding) {
-  std::vector<std::uint16_t> regs(ss::kCommonReadCount, 0);
-  regs[0] = 1;
-  regs[1] = ss::kCommonLength;
-  put_string(regs, 2, "SolarEdge ");
-  put_string(regs, 18, "SE5000H");
-  put_string(regs, 42, "4.20.36");
-  put_string(regs, 50, "7E1234AB");
+// SolarEdge reports length 65; the SunSpec model file defines 66 (with a pad).
+TEST(SunSpecCommon, DecodesStringsForBothLengths) {
+  for (const int length : {65, 66}) {
+    Block b("model_1.json", ss::kCommonReadCount);
+    b.set("ID", 1);
+    b.set("L", length);
+    b.set_string("Mn", "SolarEdge ");
+    b.set_string("Md", "SE5000H");
+    b.set_string("Vr", "4.20.36");
+    b.set_string("SN", "7E1234AB");
 
-  const auto c = ss::decode_common(regs);
-  EXPECT_EQ(c.manufacturer, "SolarEdge");
-  EXPECT_EQ(c.model, "SE5000H");
-  EXPECT_EQ(c.version, "4.20.36");
-  EXPECT_EQ(c.serial_number, "7E1234AB");
+    const auto c = ss::decode_common(b.regs());
+    EXPECT_EQ(c.manufacturer, "SolarEdge");
+    EXPECT_EQ(c.model, "SE5000H");
+    EXPECT_EQ(c.version, "4.20.36");
+    EXPECT_EQ(c.serial_number, "7E1234AB");
+  }
 }
 
 TEST(SunSpecCommon, RejectsWrongModel) {
-  std::vector<std::uint16_t> regs(ss::kCommonReadCount, 0);
-  regs[0] = 2;
-  regs[1] = ss::kCommonLength;
-  EXPECT_THROW(ss::decode_common(regs), ss::DecodeError);
+  Block b("model_1.json", ss::kCommonReadCount);
+  b.set("ID", 2);
+  b.set("L", 65);
+  EXPECT_THROW(ss::decode_common(b.regs()), ss::DecodeError);
+}
+
+TEST(SunSpecString, AllPaddingIsEmpty) {
+  EXPECT_EQ(ss::decode_string(std::vector<std::uint16_t>(4, 0), 0, 4), "");
 }

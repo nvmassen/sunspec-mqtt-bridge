@@ -15,6 +15,7 @@ namespace bridge::sunspec {
 
 inline constexpr std::uint16_t kMarkerAddress = 40000;
 inline constexpr std::uint16_t kCommonAddress = 40002;
+// SolarEdge reports 65; the SunSpec model adds a pad register (66).
 inline constexpr std::uint16_t kCommonLength = 65;
 inline constexpr std::size_t kCommonReadCount = 2 + kCommonLength;
 
