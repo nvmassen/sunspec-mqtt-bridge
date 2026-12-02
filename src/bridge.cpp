@@ -90,6 +90,9 @@ void publish_loop(BoundedQueue<std::string>& in, Buffer& buffer, MqttPublisher& 
   auto send_at = Clock::now() + interval;
   for (;;) {
     const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(send_at - Clock::now());
+    // Sends happen only when the queue stays empty until send_at. It always
+    // does: the reader adds one item per poll, and this loop takes each in
+    // well under a second.
     if (auto reading = in.pop_for(wait)) {
       buffer.push(*reading);
       continue;
@@ -107,10 +110,11 @@ void publish_loop(BoundedQueue<std::string>& in, Buffer& buffer, MqttPublisher& 
       continue;
     }
     try {
-      // Until a batch comes back short: then the buffer is empty, or the
-      // broker didn't acknowledge.
+      // Until a batch comes back short (the buffer is empty, or the broker
+      // didn't acknowledge), or shutdown starts: after an outage the backlog
+      // can take minutes, and the file keeps it for the next run.
       std::size_t sent = forward(buffer, publisher, batch);
-      while (sent != 0 && sent == batch) {
+      while (sent != 0 && sent == batch && !in.closed()) {
         sent = forward(buffer, publisher, batch);
       }
       if (sent == 0 && buffer.size() > 0) {

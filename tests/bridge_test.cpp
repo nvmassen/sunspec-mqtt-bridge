@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <thread>
 
@@ -45,4 +46,23 @@ TEST(BridgeTest, ReadingsGoFromTheInverterToTheBroker) {
   EXPECT_EQ(newest.serial(), "SIM0001");
   EXPECT_EQ(newest.sunspec_model(), 103U);
   EXPECT_DOUBLE_EQ(newest.ac_power_w(), 2840.0);
+}
+
+// After a long outage the backlog can take minutes to send; a stop must not
+// wait for it. Batches of one make a full drain thousands of round trips.
+TEST(BridgeTest, ShutdownDoesNotWaitForTheBacklog) {
+  const test::Broker broker;
+  test::Subscriber consumer(broker.uri(), "readings");
+  bridge::Buffer buffer(":memory:", 5000);
+  for (std::int64_t i = 0; i < 5000; ++i) {
+    buffer.push(bridge::encode_reading("SIM0001", {}, std::chrono::system_clock::time_point{}));
+  }
+  bridge::MqttPublisher publisher({broker.uri(), "bridge", "readings", "status", 5s});
+  bridge::BoundedQueue<std::string> queue(10);
+
+  std::thread sender([&] { bridge::publish_loop(queue, buffer, publisher, 1ms, 1); });
+  ASSERT_TRUE(consumer.next());  // draining has started
+  queue.close();
+  sender.join();
+  EXPECT_GT(buffer.size(), 4000U);
 }

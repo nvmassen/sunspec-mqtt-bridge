@@ -117,9 +117,17 @@ int run(int argc, const char* const* argv) {
     std::thread reader(guarded([&] {
       bridge::read_loop(client, reading_guard, std::chrono::seconds(poll_s), queue, stop);
     }));
-    std::thread sender(guarded([&] {
-      bridge::publish_loop(queue, buffer, publisher, std::chrono::seconds(interval_s), batch);
-    }));
+    std::thread sender;
+    try {
+      sender = std::thread(guarded([&] {
+        bridge::publish_loop(queue, buffer, publisher, std::chrono::seconds(interval_s), batch);
+      }));
+    } catch (...) {
+      // A joinable std::thread must not be destroyed: that ends the program.
+      stop.request();
+      reader.join();
+      throw;
+    }
 
     int signal = 0;
     sigwait(&shutdown, &signal);
