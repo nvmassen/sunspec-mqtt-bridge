@@ -155,13 +155,22 @@ class Broker {
   pid_t pid_{};
 };
 
-// Subscribes from a separate client, as a consumer would.
+// Subscribes from a separate client, as a consumer would. On a TLS broker
+// it shows the test client certificate: the broker requires one.
 class Subscriber {
  public:
   Subscriber(const std::string& uri, const std::string& topic)
       : client_(uri, "", mqtt::NO_PERSISTENCE) {
+    auto options = mqtt::connect_options_builder();
+    if (uri.rfind("ssl://", 0) == 0) {
+      options.ssl(mqtt::ssl_options_builder()
+                      .trust_store(TLS_DIR "/ca.pem")
+                      .key_store(TLS_DIR "/client.pem")
+                      .private_key(TLS_DIR "/client.key")
+                      .finalize());
+    }
     client_.start_consuming();
-    client_.connect()->wait();
+    client_.connect(options.finalize())->wait();
     client_.subscribe(topic, 1)->wait();
   }
   ~Subscriber() { client_.disconnect()->wait(); }

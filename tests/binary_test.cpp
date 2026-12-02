@@ -103,6 +103,26 @@ TEST(BinaryTest, BrokerSaysOfflineWhenTheBridgeDies) {
   EXPECT_EQ(offline->to_string(), "offline");
 }
 
+// The TLS flags reach the connection: each file in its place, or the broker
+// refuses the bridge.
+TEST(BinaryTest, ConnectsOverTlsWithItsCertificate) {
+  const bridge::sim::Simulator inverter;
+  const test::Broker broker(test::Broker::Transport::Tls);
+  test::Subscriber status(broker.uri(), "sunspec/status");
+
+  auto args = args_for(inverter, broker);
+  args.insert(args.end(), {"--ca-file", TLS_DIR "/ca.pem", "--client-cert", TLS_DIR "/client.pem",
+                           "--client-key", TLS_DIR "/client.key"});
+  const pid_t bridge = start_bridge(args);
+  const auto online = status.next(10s);
+  ::kill(bridge, SIGTERM);
+  const int code = exit_code(bridge);
+
+  EXPECT_EQ(code, 0);
+  ASSERT_TRUE(online);
+  EXPECT_EQ(online->to_string(), "online");
+}
+
 TEST(BinaryTest, RefusesBadSettingsAtStartup) {
   EXPECT_NE(exit_code(start_bridge({"--host", "127.0.0.1"})), 0);  // --max-power-w missing
   const std::vector<std::vector<std::string>> bad{
