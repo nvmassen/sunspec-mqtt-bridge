@@ -61,8 +61,9 @@ TEST(BridgeTest, ShutdownDoesNotWaitForTheBacklog) {
   bridge::BoundedQueue<std::string> queue(10);
 
   std::thread sender([&] { bridge::publish_loop(queue, buffer, publisher, 1ms, 1); });
-  ASSERT_TRUE(consumer.next());  // draining has started
+  const bool started = consumer.next() != nullptr;  // draining has started
   queue.close();
-  sender.join();
+  sender.join();  // before any ASSERT, which would leave it joinable
+  ASSERT_TRUE(started);
   EXPECT_GT(buffer.size(), 4000U);
 }
