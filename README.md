@@ -22,6 +22,7 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 | Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by `seq`. |
 | Delete from buffer after PUBACK | At-least-once; consumers drop duplicates by `seq`. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
+| Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
 
 ## SunSpec registers
 
