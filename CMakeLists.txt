@@ -72,12 +72,20 @@ foreach(option PAHO_BUILD_SHARED PAHO_WITH_SSL)
 endforeach()
 FetchContent_MakeAvailable(PahoMqttCpp)
 
+FetchContent_Declare(CLI11
+  URL https://github.com/CLIUtils/CLI11/archive/refs/tags/v2.7.2.tar.gz
+  URL_HASH SHA256=46eef3101da70852ec7af026e09d485ccee81813331c8c6052d39344443b83da
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SYSTEM)
+FetchContent_MakeAvailable(CLI11)
+
 add_library(bridge_proto STATIC proto/reading.proto)
 protobuf_generate(TARGET bridge_proto)
 target_include_directories(bridge_proto SYSTEM PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(bridge_proto PUBLIC protobuf::libprotobuf)
 
 add_library(bridge_core STATIC
+  src/bridge.cpp
   src/buffer.cpp
   src/guard_rails.cpp
   src/modbus_client.cpp
@@ -86,13 +94,16 @@ add_library(bridge_core STATIC
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
 target_link_libraries(bridge_core
-  PUBLIC PkgConfig::LIBMODBUS SQLiteCpp PahoMqttCpp::paho-mqttpp3-static bridge_proto
+  PUBLIC Threads::Threads PkgConfig::LIBMODBUS SQLiteCpp PahoMqttCpp::paho-mqttpp3-static bridge_proto
   PRIVATE bridge_warnings PkgConfig::ZSTD)
 
 add_library(bridge_sim STATIC
   sim/simulator.cpp)
 target_include_directories(bridge_sim PUBLIC sim)
 target_link_libraries(bridge_sim PUBLIC bridge_core Threads::Threads PRIVATE bridge_warnings)
+
+add_executable(sunspec-mqtt-bridge src/main.cpp)
+target_link_libraries(sunspec-mqtt-bridge PRIVATE bridge_core CLI11::CLI11 Threads::Threads bridge_warnings)
 
 include(CTest)
 if(BUILD_TESTING)

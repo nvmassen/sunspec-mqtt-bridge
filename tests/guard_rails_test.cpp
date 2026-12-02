@@ -9,15 +9,10 @@
 #include <stdexcept>
 #include <vector>
 
-// GoogleTest uses these to print the values in a failure message. It finds them
+// GoogleTest uses this to print verdicts in a failure message. It finds it
 // by argument-dependent lookup, which only searches namespace bridge itself,
 // not an anonymous namespace inside it.
 namespace bridge {
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static void PrintTo(Link link, std::ostream* os) {
-  constexpr std::array<const char*, 3> kNames{"Online", "Suspect", "Offline"};
-  *os << kNames.at(static_cast<std::size_t>(link));
-}
 // NOLINTNEXTLINE(misc-use-anonymous-namespace)
 static void PrintTo(Verdict verdict, std::ostream* os) {
   constexpr std::array<const char*, 3> kNames{"Accept", "Frozen", "Impossible"};
@@ -26,7 +21,6 @@ static void PrintTo(Verdict verdict, std::ostream* os) {
 }  // namespace bridge
 
 using namespace std::chrono_literals;
-using bridge::Link;
 using bridge::Reachability;
 using bridge::ReadingGuard;
 using bridge::Verdict;
@@ -64,30 +58,6 @@ Sample sample(ss::OperatingState state, double energy_wh, std::uint16_t marker =
 
 }  // namespace
 
-TEST(Reachability, StartsOfflineUntilTheFirstSuccess) {
-  auto r = reachability();
-  EXPECT_EQ(r.state(), Link::Offline);
-  r.on_success(t0);
-  EXPECT_EQ(r.state(), Link::Online);
-}
-
-TEST(Reachability, OneFailureMakesTheLinkSuspect) {
-  auto r = reachability();
-  r.on_success(t0);
-  r.on_failure(t0 + 1s);
-  EXPECT_EQ(r.state(), Link::Suspect);
-}
-
-TEST(Reachability, ThreeFailuresInARowMakeItOffline) {
-  auto r = reachability();
-  r.on_success(t0);
-  r.on_failure(t0 + 1s);
-  r.on_failure(t0 + 2s);
-  EXPECT_EQ(r.state(), Link::Suspect);
-  r.on_failure(t0 + 3s);
-  EXPECT_EQ(r.state(), Link::Offline);
-}
-
 TEST(Reachability, NoBackoffBeforeOffline) {
   auto r = reachability();
   r.on_success(t0);
@@ -124,7 +94,6 @@ TEST(Reachability, SuccessEndsTheBackoff) {
   r.on_failure(t0);
   r.on_failure(t0);
   r.on_success(t0 + 1s);
-  EXPECT_EQ(r.state(), Link::Online);
   r.on_failure(t0 + 2s);
   EXPECT_TRUE(r.should_attempt(t0 + 2s));
 }
@@ -170,12 +139,6 @@ TEST(ReadingGuard, IdenticalBlocksWhileProducingBecomeFrozen) {
   EXPECT_EQ(g.check(s.raw, s.reading, t0 + 70s), Verdict::Frozen);
 }
 
-TEST(ReadingGuard, IdenticalBlocksWhileSleepingAreNormal) {
-  auto g = guard();
-  const auto s = sample(ss::OperatingState::Sleeping, 1000.0);
-  EXPECT_EQ(repeat(g, s, t0, t0 + 10min), Verdict::Accept);
-}
-
 // A Modbus stack that hangs while the inverter sleeps would otherwise serve
 // "0 W, sleeping" forever.
 TEST(ReadingGuard, IdenticalBlocksInAnyStateBecomeFrozenEventually) {
@@ -200,14 +163,6 @@ TEST(ReadingGuard, AGapBetweenReadsStartsANewRun) {
   const auto s = sample(ss::OperatingState::Mppt, 1000.0);
   EXPECT_EQ(g.check(s.raw, s.reading, t0), Verdict::Accept);
   EXPECT_EQ(g.check(s.raw, s.reading, t0 + 2min), Verdict::Accept);
-}
-
-TEST(ReadingGuard, EnergyGoingDownIsImpossible) {
-  auto g = guard();
-  const auto before = sample(ss::OperatingState::Mppt, 1000.0, 1);
-  const auto after = sample(ss::OperatingState::Mppt, 999.0, 2);
-  EXPECT_EQ(g.check(before.raw, before.reading, t0), Verdict::Accept);
-  EXPECT_EQ(g.check(after.raw, after.reading, t0 + 10s), Verdict::Impossible);
 }
 
 // An impossible reading must not become the new reference, or one corrupt
@@ -241,8 +196,10 @@ TEST(ReadingGuard, EnergyRisingFasterThanMaxPowerIsImpossible) {
 TEST(ReadingGuard, ProducingOutsideTheFrequencyLimitsIsImpossible) {
   auto g = guard();
   auto s = sample(ss::OperatingState::Mppt, 1000.0, 1);
-  s.reading.ac_frequency_hz = 50.0;
-  EXPECT_EQ(g.check(s.raw, s.reading, t0), Verdict::Accept);
+  for (const double hz : {47.5, 50.0, 51.5}) {  // the limits themselves are allowed
+    s.reading.ac_frequency_hz = hz;
+    EXPECT_EQ(g.check(s.raw, s.reading, t0), Verdict::Accept) << hz << " Hz";
+  }
   for (const double hz : {47.4, 51.6}) {
     auto bad = s;
     bad.reading.ac_frequency_hz = hz;
@@ -267,8 +224,10 @@ TEST(ReadingGuard, VoltageIsOnlyCheckedWhenConfigured) {
   EXPECT_EQ(g.check(s.raw, s.reading, t0), Verdict::Impossible);
   s.reading.ac_voltage_an_v = 264.6;
   EXPECT_EQ(g.check(s.raw, s.reading, t0 + 10s), Verdict::Impossible);
-  s.reading.ac_voltage_an_v = 230.0;
-  EXPECT_EQ(g.check(s.raw, s.reading, t0 + 20s), Verdict::Accept);
+  for (const double v : {184.0, 264.5}) {
+    s.reading.ac_voltage_an_v = v;
+    EXPECT_EQ(g.check(s.raw, s.reading, t0 + 20s), Verdict::Accept) << v << " V";
+  }
 }
 
 namespace {

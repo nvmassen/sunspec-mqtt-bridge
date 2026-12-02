@@ -11,11 +11,14 @@ FetchContent_MakeAvailable(googletest json)
 include(GoogleTest)
 
 add_executable(unit_tests
+  binary_test.cpp
+  bridge_test.cpp
   buffer_test.cpp
   client_test.cpp
   guard_rails_test.cpp
   mqtt_publisher_test.cpp
   payload_test.cpp
+  queue_test.cpp
   sunspec_test.cpp)
 target_link_libraries(unit_tests PRIVATE
   bridge_sim bridge_warnings GTest::gtest_main nlohmann_json::nlohmann_json PkgConfig::ZSTD)
@@ -24,7 +27,9 @@ target_compile_definitions(unit_tests PRIVATE
   SUNSPEC_MODEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/sunspec")
 # The publisher tests run a real broker; Homebrew puts it in sbin.
 find_program(MOSQUITTO mosquitto PATHS /opt/homebrew/sbin /usr/local/sbin /usr/sbin REQUIRED)
-target_compile_definitions(unit_tests PRIVATE MOSQUITTO_PATH="${MOSQUITTO}")
+target_compile_definitions(unit_tests PRIVATE MOSQUITTO_PATH="${MOSQUITTO}"
+  BRIDGE_PATH="$<TARGET_FILE:sunspec-mqtt-bridge>")
+add_dependencies(unit_tests sunspec-mqtt-bridge)
 # Only TSan reads it; see the file for why each entry is there.
 gtest_discover_tests(unit_tests PROPERTIES
   ENVIRONMENT "TSAN_OPTIONS=suppressions='${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp'")

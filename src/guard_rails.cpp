@@ -14,10 +14,7 @@ Reachability::Reachability(Config config) : config_(config) {
   }
 }
 
-void Reachability::on_success(Clock::time_point /*now*/) {
-  failures_ = 0;
-  succeeded_ = true;
-}
+void Reachability::on_success(Clock::time_point /*now*/) { failures_ = 0; }
 
 void Reachability::on_failure(Clock::time_point now) {
   if (failures_ < config_.failures_to_offline) {
@@ -30,13 +27,6 @@ void Reachability::on_failure(Clock::time_point now) {
     backoff_ = std::min(backoff_ * 2, config_.backoff_max);
   }
   retry_at_ = now + backoff_;
-}
-
-Link Reachability::state() const {
-  if (!succeeded_ || failures_ >= config_.failures_to_offline) {
-    return Link::Offline;
-  }
-  return failures_ > 0 ? Link::Suspect : Link::Online;
 }
 
 bool Reachability::should_attempt(Clock::time_point now) const {

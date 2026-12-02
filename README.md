@@ -43,35 +43,28 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs every preset with
 on Ubuntu 24.04, arm64 and x86_64, plus clang-format and clang-tidy 18, the reference versions: newer ones may
 report more.
 
-TSan matches the suppressions in [tests/tsan.supp](tests/tsan.supp) by function name, so it needs
-a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` and put
-`llvm-symbolizer` on `PATH`, or every Paho race is reported.
+TSan needs `llvm-symbolizer` on `PATH` to match [tests/tsan.supp](tests/tsan.supp); GCC builds one in.
+
+## Usage
+
+All settings are flags; `--help` lists them with their defaults. Two are required:
+
+```bash
+build/default/sunspec-mqtt-bridge --host 192.168.1.50 --max-power-w 5000 --mqtt tcp://localhost:1883
+```
+
+This reads the inverter every 5 s, buffers in `bridge.db`, and every 60 s sends what is
+buffered to `sunspec/readings`. Ctrl-C or SIGTERM stops it; unsent readings stay in the file and
+go out on the next run. A batch is zstd-compressed protobuf ([proto/reading.proto](proto/reading.proto));
+to read one:
+
+```bash
+mosquitto_sub -t sunspec/readings -C 1 -N | zstd -dc | protoc -I proto --decode=sunspec_bridge.Batch proto/reading.proto
+```
 
 ## Decisions
 
-| Choice | Why |
-|---|---|
-| Use a maintained library wherever one exists | Our code is only the domain logic: SunSpec, buffering, guard rails. |
-| libmodbus for client and simulator | Replaced the hand-written socket layer and Modbus client the agent first proposed. |
-| One RAII wrapper per C handle (libmodbus) | The destructor closes it on every path; return codes become exceptions. |
-| Drop the Modbus connection after any error except an exception reply | A late reply would otherwise arrive in place of the answer to the next request. |
-| Protobuf readings, sent in zstd-compressed batches ([proto/reading.proto](proto/reading.proto)) | Size on a metered link: one reading is too short to compress, a batch of them is mostly repetition. Every reading carries serial and read time, every batch its send time. Consumers dedupe on (serial, time_ms). |
-| A batch is acknowledged, and deleted, as a whole | One PUBACK per batch; if it doesn't come, the whole batch is sent again and consumers drop the duplicates. |
-| Protobuf and zstd from the system, not FetchContent | Building protobuf also builds Abseil, which takes minutes for every build preset. |
-| Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by read timestamp. |
-| Delete from buffer after PUBACK | At-least-once: consumers drop duplicates by device serial and read timestamp, both in every payload. Not by `seq` alone: if the buffer file is lost, `seq` starts over. |
-| Bounded buffer drops the oldest when full, and counts the drops | A long outage can't fill the disk, and the current state survives it. |
-| SQLite's default durability (no WAL with `synchronous=NORMAL`) | NORMAL can lose the last commits on a power cut, which breaks at-least-once; a sync every few seconds is cheap. |
-| SQLiteCpp over the SQLite C API | What a larger C++ project would use: RAII, transactions and exceptions come with the library, so our own code stays domain logic. |
-| Paho MQTT C++ | The Eclipse reference client, used in larger C++ projects. libmosquitto is the lighter choice for a single small binary. |
-| Paho without persistence or offline queue | SQLite is the one store, so a reading can't wait in two places and go out twice. |
-| Retained `online`/`offline` status, with `offline` as the will | Consumers can tell a quiet bridge from a dead one; the broker sends the will if the bridge dies without a clean disconnect. |
-| Publisher tests run a real mosquitto | A fake broker can't show what the real one retains, or which QoS it delivers. |
-| TSan suppressions for Paho C ([tests/tsan.supp](tests/tsan.supp)) | Races inside Paho C's own threads; each entry names the report. Our code is never suppressed. |
-| Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
-| Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
-| An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |
-| Energy may only rise, and no faster than the inverter's max power | One corrupt read can't become the reference. An acc32 rollover, a `WH_SF` change or a swapped inverter also fails this, on purpose: refusing is safer than guessing. It doesn't recover on its own; a restart takes the next reading as the new reference. |
+Why each library and guard rail, with the trade-offs: [docs/decisions.md](docs/decisions.md).
 
 ## SunSpec registers
 
