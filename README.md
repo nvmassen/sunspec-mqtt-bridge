@@ -25,7 +25,8 @@ flowchart LR
 
 ## Build
 
-Needs CMake, pkg-config and libmodbus (`apt install libmodbus-dev` or `brew install libmodbus`).
+Needs CMake, pkg-config, libmodbus and SQLite (`apt install libmodbus-dev libsqlite3-dev` or
+`brew install libmodbus`; macOS ships SQLite).
 
 ```bash
 cmake --preset default && cmake --build --preset default && ctest --preset default
@@ -41,14 +42,15 @@ tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
 | Use a maintained library wherever one exists | Our code is only the domain logic: SunSpec, buffering, guard rails. |
 | libmodbus for client and simulator | Replaced the hand-written socket layer and Modbus client the agent first proposed. |
 | One RAII wrapper per C handle | The destructor closes it on every path; return codes become exceptions. |
-| Drop the Modbus connection after any error except an exception reply | A late reply would otherwise be read as the answer to the next request. |
+| Drop the Modbus connection after any error except an exception reply | A late reply would otherwise arrive in place of the answer to the next request. |
 | nlohmann/json | Device strings end up in payloads; escaping by hand is error-prone. |
-| Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by `seq`. |
-| Delete from buffer after PUBACK | At-least-once; consumers drop duplicates by `seq`. |
+| Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by read timestamp. |
+| Delete from buffer after PUBACK | At-least-once: consumers drop duplicates by device serial and read timestamp, both in every payload. Not by `seq` alone: if the buffer file is lost, `seq` starts over. |
+| Bounded buffer drops the oldest when full, and counts the drops | A long outage can't fill the disk, and the current state survives it. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
 | Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
 | An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |
-| Energy may only rise, and no faster than the inverter's max power | One corrupt read can't become the reference. An acc32 rollover or a `WH_SF` change also fails this, on purpose: refusing is safer than guessing. |
+| Energy may only rise, and no faster than the inverter's max power | One corrupt read can't become the reference. An acc32 rollover, a `WH_SF` change or a swapped inverter also fails this, on purpose: refusing is safer than guessing. It doesn't recover on its own; a restart takes the next reading as the new reference. |
 
 ## SunSpec registers
 

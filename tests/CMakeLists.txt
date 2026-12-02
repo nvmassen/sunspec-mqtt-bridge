@@ -12,6 +12,7 @@ FetchContent_MakeAvailable(googletest json)
 include(GoogleTest)
 
 add_executable(unit_tests
+  buffer_test.cpp
   client_test.cpp
   guard_rails_test.cpp
   sunspec_test.cpp)

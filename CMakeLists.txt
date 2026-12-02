@@ -27,13 +27,21 @@ target_compile_options(bridge_warnings INTERFACE
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBMODBUS REQUIRED IMPORTED_TARGET libmodbus)
 find_package(Threads REQUIRED)
+find_package(SQLite3 REQUIRED)
+# CMake 4.1 renamed the target; Ubuntu 24.04 ships CMake 3.28.
+if(NOT TARGET SQLite3::SQLite3)
+  add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+endif()
 
 add_library(bridge_core STATIC
+  src/buffer.cpp
   src/guard_rails.cpp
   src/modbus_client.cpp
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
-target_link_libraries(bridge_core PUBLIC PkgConfig::LIBMODBUS PRIVATE bridge_warnings)
+target_link_libraries(bridge_core
+  PUBLIC PkgConfig::LIBMODBUS
+  PRIVATE SQLite3::SQLite3 bridge_warnings)
 
 add_library(bridge_sim STATIC
   sim/simulator.cpp)
