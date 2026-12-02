@@ -21,8 +21,11 @@
 #include <thread>
 #include <vector>
 
-// POSIX declares it nowhere; posix_spawn needs it to pass our environment on.
+// posix_spawn needs it to pass our environment on. glibc's <unistd.h>
+// declares it; macOS's doesn't.
+#ifdef __APPLE__
 extern char** environ;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 using namespace std::chrono_literals;
 using bridge::Buffer;
@@ -40,12 +43,15 @@ std::uint16_t free_port() {
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   socklen_t len = sizeof addr;
   // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the socket API
-  if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr*>(&addr), len) != 0 ||
-      ::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+  const bool ok = fd >= 0 && ::bind(fd, reinterpret_cast<sockaddr*>(&addr), len) == 0 &&
+                  ::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0;
+  // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+  if (fd >= 0) {
+    ::close(fd);
+  }
+  if (!ok) {
     throw std::runtime_error("free_port: no socket");
   }
-  // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
-  ::close(fd);
   return ntohs(addr.sin_port);
 }
 
@@ -91,6 +97,10 @@ class Broker {
     }
     for (int i = 0; i < 500 && !accepts_connections(port_); ++i) {
       std::this_thread::sleep_for(10ms);
+    }
+    // Clearer than the connect timeouts the tests would hit otherwise.
+    if (!accepts_connections(port_)) {
+      throw std::runtime_error(program + " did not start on port " + port);
     }
   }
   void stop() {

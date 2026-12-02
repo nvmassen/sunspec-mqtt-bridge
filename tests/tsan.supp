@@ -11,3 +11,8 @@ race:MQTTAsync_connect
 # MQTTAsync_stop polls MQTTAsync_tostop and the thread states without the
 # mutex (MQTTAsyncUtils.c:2438) while the send thread writes them.
 race:MQTTAsync_stop
+
+# MQTTAsync_sendThread sets the global sendThread_state without the mutex
+# (MQTTAsyncUtils.c:1863) while MQTTAsync_receiveThread reads it (:2392).
+# Both stacks are Paho's own threads; seen in about 1 run in 10 with clang.
+race:MQTTAsync_sendThread

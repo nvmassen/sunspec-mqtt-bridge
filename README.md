@@ -36,6 +36,10 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 Presets `asan` (AddressSanitizer + UBSan) and `tsan` (ThreadSanitizer) build the same
 tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
 
+TSan matches the suppressions in [tests/tsan.supp](tests/tsan.supp) by function name, so it needs
+a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` and put
+`llvm-symbolizer` on `PATH`, or every Paho race is reported.
+
 ## Decisions
 
 | Choice | Why |

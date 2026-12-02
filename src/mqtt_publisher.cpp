@@ -35,6 +35,10 @@ std::vector<std::int64_t> MqttPublisher::publish(const std::vector<Record>& reco
   if (!client_.is_connected()) {
     const auto options = mqtt::connect_options_builder()
                              .connect_timeout(config_.timeout)
+                             // Paho notices a half-open connection only when a
+                             // ping goes unanswered, within about two of these;
+                             // until then each batch waits out its timeout.
+                             .keep_alive_interval(std::chrono::seconds(20))
                              .will(mqtt::message(config_.status_topic, "offline", kQos, kRetained))
                              .finalize();
     client_.connect(options)->wait();
