@@ -105,7 +105,7 @@ class Broker {
   Broker& operator=(Broker&&) = delete;
 
   void start() {
-    std::string port = std::to_string(port_);
+    const std::string port = std::to_string(port_);
     std::string program = MOSQUITTO_PATH;
     std::string flag = config_.empty() ? "-p" : "-c";
     std::string value = config_.empty() ? port : config_.string();

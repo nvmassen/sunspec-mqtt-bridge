@@ -20,8 +20,9 @@ struct MqttConfig {
   std::string status_topic;
   std::chrono::milliseconds timeout{5000};
   // CA certificates that may sign an ssl:// broker's certificate; empty
-  // means the system's. Ignored for tcp://.
-  std::string ca_file{};
+  // means the system's. The {} keeps GCC's -Wmissing-field-initializers
+  // quiet where an aggregate initialization leaves this out.
+  std::string ca_file{};  // NOLINT(readability-redundant-member-init)
 };
 
 // Not thread-safe: owned by the publisher thread, like the Buffer. Registers

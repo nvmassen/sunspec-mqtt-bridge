@@ -77,6 +77,15 @@ int run(int argc, const char* const* argv) {
       ->capture_default_str()
       ->check(CLI::PositiveNumber);
   CLI11_PARSE(app, argc, argv);
+  // Paho takes other spellings too (mqtts://), but only ssl:// gets TLS
+  // options here; anything else would fail at every send instead of now.
+  const bool tls = mqtt.uri.rfind("ssl://", 0) == 0;
+  if (!tls && mqtt.uri.rfind("tcp://", 0) != 0) {
+    throw std::invalid_argument("--mqtt must start with tcp:// or ssl://");
+  }
+  if (!tls && !mqtt.ca_file.empty()) {
+    throw std::invalid_argument("--ca-file needs an ssl:// broker");  // else plain text, silently
+  }
   if (voltage.size() == 2) {
     guard.voltage = bridge::VoltageLimits{voltage[0], voltage[1]};
   }
