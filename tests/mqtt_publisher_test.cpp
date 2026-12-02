@@ -11,16 +11,17 @@
 #include <string>
 #include <vector>
 
+#include "decode_batch.hpp"
 #include "payload.hpp"
 #include "test_broker.hpp"
 
 using namespace std::chrono_literals;
 using bridge::Buffer;
-using bridge::decode_batch;
 using bridge::encode_reading;
 using bridge::MqttConfig;
 using bridge::MqttPublisher;
 using test::Broker;
+using test::decode_batch;
 using test::free_port;
 using test::Subscriber;
 

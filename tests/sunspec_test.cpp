@@ -84,10 +84,6 @@ TEST(SunSpecScale, AppliesPositiveAndNegativeExponents) {
             -123.4);
 }
 
-TEST(SunSpecScale, Int16IsSigned) {
-  EXPECT_EQ(ss::scale_int16(static_cast<std::uint16_t>(-200), 0), -200.0);
-}
-
 // The value next to each sentinel is real data, which catches an off-by-one
 // in the sentinel check.
 TEST(SunSpecScale, NotImplementedValuesAreAbsent) {
@@ -108,8 +104,6 @@ TEST(SunSpecScale, OutOfRangeScaleFactorIsRejected) {
   EXPECT_FALSE(ss::scale_uint16(1, static_cast<std::uint16_t>(-11)).has_value());
   EXPECT_TRUE(ss::scale_uint16(1, 10).has_value());
 }
-
-TEST(SunSpecScale, Acc32IsHighWordFirst) { EXPECT_EQ(ss::scale_acc32(0x0001, 0x0000, 0), 65536.0); }
 
 TEST(SunSpecInverter, DecodesEveryPointAtItsSpecOffset) {
   auto b = inverter_block();

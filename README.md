@@ -25,7 +25,9 @@ flowchart LR
 
 ## Build
 
-Needs CMake, pkg-config, libmodbus, SQLite, protobuf, zstd and OpenSSL, plus mosquitto for the tests
+Targets 64-bit Linux, arm64 first (Cortex-A53-class gateways); x86_64 is tested too.
+
+Needs CMake ≥ 3.25, pkg-config, libmodbus, SQLite, protobuf, zstd and OpenSSL, plus mosquitto for the tests
 (`apt install libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler libzstd-dev libssl-dev mosquitto`
 or `brew install libmodbus protobuf zstd openssl@3 mosquitto`; macOS ships SQLite). On macOS, point
 CMake at OpenSSL 3 with `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)` on the first `cmake --preset`.
@@ -37,6 +39,10 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 Presets `asan` (AddressSanitizer + UBSan) and `tsan` (ThreadSanitizer) build the same
 tests with runtime checks. Tests run 8 at a time; each publisher test starts its own broker on a
 free port. Static analysis, our files only: `run-clang-tidy -p build/default "$PWD/(src|sim|tests)/"`.
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs every preset with GCC and Clang
+on Ubuntu 24.04, arm64 and x86_64, plus clang-format and clang-tidy 18, the reference versions: newer ones may
+report more.
 
 TSan needs `llvm-symbolizer` on `PATH` to match [tests/tsan.supp](tests/tsan.supp); GCC builds one in.
 

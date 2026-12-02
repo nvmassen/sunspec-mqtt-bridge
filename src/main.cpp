@@ -95,53 +95,51 @@ int run(int argc, const char* const* argv) {
 
   // Everything that can fail on bad settings is built here, before any
   // thread runs, so a mistake ends the program at once with its reason.
-  {
-    bridge::ModbusClient client(host, port, unit, std::chrono::seconds(2));
-    bridge::ReadingGuard reading_guard(guard);
-    bridge::Buffer buffer(buffer_path, buffer_rows);
-    bridge::MqttPublisher publisher(mqtt);
-    bridge::BoundedQueue<std::string> queue(kQueueCapacity);
-    bridge::Stop stop;
+  bridge::ModbusClient client(host, port, unit, std::chrono::seconds(2));
+  bridge::ReadingGuard reading_guard(guard);
+  bridge::Buffer buffer(buffer_path, buffer_rows);
+  bridge::MqttPublisher publisher(mqtt);
+  bridge::BoundedQueue<std::string> queue(kQueueCapacity);
+  bridge::Stop stop;
 
-    std::atomic<bool> failed{false};
-    // A thread that dies asks main to shut the other one down. kill(), not
-    // raise(): raise() targets the calling thread, where the signal is blocked.
-    const auto guarded = [&failed](auto loop) {
-      return [&failed, loop] {
-        try {
-          loop();
-        } catch (const std::exception& e) {
-          std::clog << "Fatal: " << e.what() << '\n';
-          failed = true;
-          ::kill(::getpid(), SIGTERM);
-        }
-      };
+  std::atomic<bool> failed{false};
+  // A thread that dies asks main to shut the other one down. kill(), not
+  // raise(): raise() targets the calling thread, where the signal is blocked.
+  const auto guarded = [&failed](auto loop) {
+    return [&failed, loop] {
+      try {
+        loop();
+      } catch (const std::exception& e) {
+        std::clog << "Fatal: " << e.what() << '\n';
+        failed = true;
+        ::kill(::getpid(), SIGTERM);
+      }
     };
-    std::thread reader(guarded([&] {
-      bridge::read_loop(client, reading_guard, std::chrono::seconds(poll_s), queue, stop);
+  };
+  std::thread reader(guarded([&] {
+    bridge::read_loop(client, reading_guard, std::chrono::seconds(poll_s), queue, stop);
+  }));
+  std::thread sender;
+  try {
+    sender = std::thread(guarded([&] {
+      bridge::publish_loop(queue, buffer, publisher, std::chrono::seconds(interval_s), batch);
     }));
-    std::thread sender;
-    try {
-      sender = std::thread(guarded([&] {
-        bridge::publish_loop(queue, buffer, publisher, std::chrono::seconds(interval_s), batch);
-      }));
-    } catch (...) {
-      // A joinable std::thread must not be destroyed: that ends the program.
-      stop.request();
-      reader.join();
-      throw;
-    }
-
-    int signal = 0;
-    sigwait(&shutdown, &signal);
-    // The reader first, so nothing is pushed after close(); then the
-    // publisher buffers what is still queued.
+  } catch (...) {
+    // A joinable std::thread must not be destroyed: that ends the program.
     stop.request();
     reader.join();
-    queue.close();
-    sender.join();
-    return failed ? 1 : 0;
+    throw;
   }
+
+  int signal = 0;
+  sigwait(&shutdown, &signal);
+  // The reader first, so nothing is pushed after close(); then the
+  // publisher buffers what is still queued.
+  stop.request();
+  reader.join();
+  queue.close();
+  sender.join();
+  return failed ? 1 : 0;
 }
 
 }  // namespace

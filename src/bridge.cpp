@@ -1,5 +1,6 @@
 #include "bridge.hpp"
 
+#include <cstdint>
 #include <iostream>
 
 #include "payload.hpp"
@@ -66,6 +67,13 @@ void read_once(ModbusClient& client, ReadingGuard& guard, Reachability& device, 
   }
 }
 
+// Without waiting: the queue holds only a few minutes of polls.
+void take_queued(BoundedQueue<std::string>& in, Buffer& buffer) {
+  while (auto reading = in.pop_for(std::chrono::milliseconds(0))) {
+    buffer.push(*reading);
+  }
+}
+
 }  // namespace
 
 void read_loop(ModbusClient& client, ReadingGuard& guard, std::chrono::milliseconds poll,
@@ -88,38 +96,37 @@ void publish_loop(BoundedQueue<std::string>& in, Buffer& buffer, MqttPublisher& 
   // Offline after one failure: each failed send already waited out a timeout.
   Reachability broker(Reachability::Config{1, std::chrono::seconds(1), std::chrono::minutes(1)});
   auto send_at = Clock::now() + interval;
+  std::uint64_t dropped = 0;  // as last logged
   for (;;) {
     const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(send_at - Clock::now());
-    // Sends happen only when the queue stays empty until send_at. It always
-    // does: the reader adds one item per poll, and this loop takes each in
-    // well under a second.
+    // A send needs the queue to stay empty until send_at, which it does: one
+    // reading per poll, each taken in well under a second.
     if (auto reading = in.pop_for(wait)) {
       buffer.push(*reading);
       continue;
     }
     if (in.closed()) {
       // No last send: what is buffered survives in the file for the next run.
-      while (auto rest = in.pop_for(std::chrono::milliseconds(0))) {
-        buffer.push(*rest);
-      }
+      take_queued(in, buffer);
       return;
     }
     const auto now = Clock::now();
     send_at = now + interval;
+    if (buffer.dropped() != dropped) {
+      std::clog << "Buffer: full, dropped the oldest " << buffer.dropped() - dropped
+                << " readings\n";
+      dropped = buffer.dropped();
+    }
     if (!broker.should_attempt(now)) {
       continue;
     }
     try {
-      // Until a batch comes back short (the buffer is empty, or the broker
-      // didn't acknowledge), or shutdown starts: after an outage the backlog
-      // can take minutes, and the file keeps it for the next run.
       publisher.connect();  // so the status says "online" with nothing to send too
+      // Until a batch comes back short (buffer empty, or not acknowledged) or
+      // shutdown starts: a backlog can take minutes, and the file keeps it.
       std::size_t sent = forward(buffer, publisher, batch);
       while (sent != 0 && sent == batch && !in.closed()) {
-        // A backlog can take longer than the queue holds polls.
-        while (auto reading = in.pop_for(std::chrono::milliseconds(0))) {
-          buffer.push(*reading);
-        }
+        take_queued(in, buffer);
         sent = forward(buffer, publisher, batch);
       }
       if (sent == 0 && buffer.size() > 0) {

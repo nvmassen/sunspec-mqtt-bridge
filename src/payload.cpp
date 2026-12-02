@@ -10,10 +10,6 @@
 namespace bridge {
 namespace {
 
-// The frame header comes from the sender, so the size it claims is capped
-// before anything is allocated. A batch of 100 readings is a few kB.
-constexpr unsigned long long kMaxBatchBytes = 16ULL << 20;
-
 // zstd's default: most of the gain at a fraction of the CPU of higher levels,
 // which matters on a small embedded device.
 constexpr int kZstdLevel = 3;
@@ -74,24 +70,6 @@ std::string encode_batch(const std::vector<Record>& records,
   }
   compressed.resize(size);
   return compressed;
-}
-
-sunspec_bridge::Batch decode_batch(const std::string& payload) {
-  const unsigned long long size = ZSTD_getFrameContentSize(payload.data(), payload.size());
-  if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN) {
-    throw std::runtime_error("decode_batch: not a zstd frame with a known size");
-  }
-  if (size > kMaxBatchBytes) {
-    throw std::runtime_error("decode_batch: claims " + std::to_string(size) + " bytes");
-  }
-  std::string plain(size, '\0');
-  const std::size_t got =
-      ZSTD_decompress(plain.data(), plain.size(), payload.data(), payload.size());
-  sunspec_bridge::Batch batch;
-  if (ZSTD_isError(got) != 0U || !batch.ParseFromString(plain)) {
-    throw std::runtime_error("decode_batch: corrupt batch");
-  }
-  return batch;
 }
 
 }  // namespace bridge

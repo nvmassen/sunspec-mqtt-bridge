@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "decode_batch.hpp"
 #include "simulator.hpp"
 #include "test_broker.hpp"
 
@@ -54,6 +55,15 @@ int exit_code(pid_t pid, std::chrono::milliseconds timeout = 5s) {
   }
 }
 
+// The bridge's flags for a simulated inverter and a test broker.
+std::vector<std::string> args_for(const bridge::sim::Simulator& inverter,
+                                  const test::Broker& broker) {
+  return {"--host",        "127.0.0.1", "--port",           std::to_string(inverter.port()),
+          "--max-power-w", "5000",      "--mqtt",           broker.uri(),
+          "--poll",        "1",         "--batch-interval", "1",
+          "--buffer",      ":memory:"};
+}
+
 }  // namespace
 
 TEST(BinaryTest, PublishesThenStopsCleanlyOnSigterm) {
@@ -61,16 +71,36 @@ TEST(BinaryTest, PublishesThenStopsCleanlyOnSigterm) {
   const test::Broker broker;
   test::Subscriber consumer(broker.uri(), "sunspec/readings");
 
-  const pid_t bridge = start_bridge(
-      {"--host", "127.0.0.1", "--port", std::to_string(inverter.port()), "--max-power-w", "5000",
-       "--mqtt", broker.uri(), "--poll", "1", "--batch-interval", "1", "--buffer", ":memory:"});
-  const bool published = consumer.next(10s) != nullptr;
+  const pid_t bridge = start_bridge(args_for(inverter, broker));
+  const auto msg = consumer.next(10s);
   ::kill(bridge, SIGTERM);
   // Within one Modbus or MQTT timeout, never a poll or batch interval.
   const int code = exit_code(bridge);  // before any ASSERT, so the child never outlives the test
 
-  EXPECT_TRUE(published);
   EXPECT_EQ(code, 0);
+  ASSERT_TRUE(msg);
+  const auto batch = test::decode_batch(msg->to_string());
+  ASSERT_GT(batch.readings_size(), 0);
+  EXPECT_EQ(batch.readings(0).serial(), "SIM0001");
+  EXPECT_EQ(batch.readings(0).sunspec_model(), 103U);
+  EXPECT_DOUBLE_EQ(batch.readings(0).ac_power_w(), 2840.0);
+}
+
+// A bridge that dies can't say "offline" itself; the broker does, with its will.
+TEST(BinaryTest, BrokerSaysOfflineWhenTheBridgeDies) {
+  const bridge::sim::Simulator inverter;
+  const test::Broker broker;
+  test::Subscriber status(broker.uri(), "sunspec/status");
+
+  const pid_t bridge = start_bridge(args_for(inverter, broker));
+  const auto online = status.next(10s);
+  ::kill(bridge, SIGKILL);
+  exit_code(bridge);
+  const auto offline = status.next();
+
+  ASSERT_TRUE(online && offline);
+  EXPECT_EQ(online->to_string(), "online");
+  EXPECT_EQ(offline->to_string(), "offline");
 }
 
 TEST(BinaryTest, RefusesBadSettingsAtStartup) {
