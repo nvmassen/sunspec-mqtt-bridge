@@ -80,7 +80,7 @@ mosquitto_sub -t sunspec/readings -C 1 -N | zstd -dc | protoc -I proto --decode=
 | Publisher tests run a real mosquitto | A fake broker can't show what the real one retains, or which QoS it delivers. |
 | TSan suppressions for Paho C ([tests/tsan.supp](tests/tsan.supp)) | Races inside Paho C's own threads; each entry names the report. Our code is never suppressed. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
-| Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
+| Refuse frozen or impossible readings | Untrustworthy data is never published as current. Refused readings and Modbus errors go to the log; the status topic covers only the bridge. |
 | An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |
 | Energy may only rise, and no faster than the inverter's max power | One corrupt read can't become the reference. An acc32 rollover, a `WH_SF` change or a swapped inverter also fails this, on purpose: refusing is safer than guessing. It doesn't recover on its own; a restart takes the next reading as the new reference. |
 
