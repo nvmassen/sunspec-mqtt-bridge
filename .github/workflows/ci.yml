@@ -17,7 +17,7 @@ concurrency:
 env:
   APT_PACKAGES: >-
     ninja-build ccache libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler
-    libzstd-dev mosquitto clang-18 clang-tidy-18 clang-format-18 llvm-18 libclang-rt-18-dev
+    libzstd-dev libssl-dev mosquitto clang-18 clang-tidy-18 clang-format-18 llvm-18 libclang-rt-18-dev
   CCACHE_DIR: ${{ github.workspace }}/.ccache
 
 jobs:

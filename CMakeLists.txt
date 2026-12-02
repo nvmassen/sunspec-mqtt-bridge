@@ -63,13 +63,11 @@ FetchContent_Declare(PahoMqttCpp
   GIT_TAG c0b43a49d7b7e7b5e7009658ca22f19ac1112c83
   GIT_SUBMODULES externals/paho.mqtt.c
   SYSTEM)
-# Static, without TLS: the broker is on the local network.
-foreach(option PAHO_WITH_MQTT_C PAHO_BUILD_STATIC)
+# Static, with TLS: a broker across a metered link is usually a remote one.
+foreach(option PAHO_WITH_MQTT_C PAHO_BUILD_STATIC PAHO_WITH_SSL)
   set(${option} ON CACHE INTERNAL "")
 endforeach()
-foreach(option PAHO_BUILD_SHARED PAHO_WITH_SSL)
-  set(${option} OFF CACHE INTERNAL "")
-endforeach()
+set(PAHO_BUILD_SHARED OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(PahoMqttCpp)
 
 FetchContent_Declare(CLI11

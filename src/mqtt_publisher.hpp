@@ -19,6 +19,15 @@ struct MqttConfig {
   std::string topic;
   std::string status_topic;
   std::chrono::milliseconds timeout{5000};
+  // For an ssl:// broker only.
+  struct Tls {
+    std::string ca_file;    // may sign the broker's certificate; empty: the system's CAs
+    std::string cert_file;  // this client's certificate, for a broker that asks for one
+    std::string key_file;   // its private key
+  };
+  // The {} keeps GCC's -Wmissing-field-initializers quiet where an aggregate
+  // initialization leaves this out.
+  Tls tls{};  // NOLINT(readability-redundant-member-init)
 };
 
 // Not thread-safe: owned by the publisher thread, like the Buffer. Registers

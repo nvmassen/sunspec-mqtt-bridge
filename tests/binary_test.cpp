@@ -103,9 +103,37 @@ TEST(BinaryTest, BrokerSaysOfflineWhenTheBridgeDies) {
   EXPECT_EQ(offline->to_string(), "offline");
 }
 
+// The TLS flags reach the connection: each file in its place, or the broker
+// refuses the bridge.
+TEST(BinaryTest, ConnectsOverTlsWithItsCertificate) {
+  const bridge::sim::Simulator inverter;
+  const test::Broker broker(test::Broker::Transport::Tls);
+  test::Subscriber status(broker.uri(), "sunspec/status");
+
+  auto args = args_for(inverter, broker);
+  const std::string dir = TLS_DIR;
+  args.insert(args.end(), {"--ca-file", dir + "/ca.pem", "--client-cert", dir + "/client.pem",
+                           "--client-key", dir + "/client.key"});
+  const pid_t bridge = start_bridge(args);
+  const auto online = status.next(10s);
+  ::kill(bridge, SIGTERM);
+  const int code = exit_code(bridge);
+
+  EXPECT_EQ(code, 0);
+  ASSERT_TRUE(online);
+  EXPECT_EQ(online->to_string(), "online");
+}
+
 TEST(BinaryTest, RefusesBadSettingsAtStartup) {
   EXPECT_NE(exit_code(start_bridge({"--host", "127.0.0.1"})), 0);  // --max-power-w missing
-  EXPECT_EQ(exit_code(start_bridge({"--host", "127.0.0.1", "--max-power-w", "5000", "--buffer",
-                                    "/nonexistent/dir/bridge.db"})),
-            1);
+  const std::vector<std::vector<std::string>> bad{
+      {"--buffer", "/nonexistent/dir/bridge.db"},
+      {"--mqtt", "mqtts://127.0.0.1:8883"},  // a scheme that would get no TLS options
+      {"--ca-file", TLS_DIR "/ca.pem"},      // with the default tcp:// broker: plain text
+      {"--mqtt", "ssl://127.0.0.1:8883", "--client-cert", TLS_DIR "/client.pem"},  // no key
+  };
+  for (auto args : bad) {
+    args.insert(args.begin(), {"--host", "127.0.0.1", "--max-power-w", "5000"});
+    EXPECT_EQ(exit_code(start_bridge(args)), 1) << args[4];
+  }
 }

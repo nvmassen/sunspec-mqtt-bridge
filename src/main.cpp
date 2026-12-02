@@ -57,7 +57,15 @@ int run(int argc, const char* const* argv) {
       ->check(CLI::Range(1.0, 1e6));
   app.add_option("--voltage", voltage, "Phase-to-neutral limits MIN MAX, V; unchecked if absent")
       ->expected(2);
-  app.add_option("--mqtt", mqtt.uri, "Broker URI")->capture_default_str();
+  app.add_option("--mqtt", mqtt.uri, "Broker URI, tcp:// or ssl://")->capture_default_str();
+  app.add_option("--client-cert", mqtt.tls.cert_file,
+                 "Certificate to show an ssl:// broker; needs --client-key")
+      ->check(CLI::ExistingFile);
+  app.add_option("--client-key", mqtt.tls.key_file, "Private key for --client-cert")
+      ->check(CLI::ExistingFile);
+  app.add_option("--ca-file", mqtt.tls.ca_file,
+                 "CA certificates for an ssl:// broker; default: the system's")
+      ->check(CLI::ExistingFile);
   app.add_option("--client-id", mqtt.client_id, "MQTT client id")->capture_default_str();
   app.add_option("--topic", mqtt.topic, "Topic for reading batches")->capture_default_str();
   app.add_option("--status-topic", mqtt.status_topic,
@@ -74,6 +82,21 @@ int run(int argc, const char* const* argv) {
       ->capture_default_str()
       ->check(CLI::PositiveNumber);
   CLI11_PARSE(app, argc, argv);
+  // Paho takes other spellings too (mqtts://), but only ssl:// gets TLS
+  // options here; anything else would fail at every send instead of now.
+  const bool tls = mqtt.uri.rfind("ssl://", 0) == 0;
+  if (!tls && mqtt.uri.rfind("tcp://", 0) != 0) {
+    throw std::invalid_argument("--mqtt must start with tcp:// or ssl://");
+  }
+  // Each would otherwise be ignored without a word, and the bridge connect
+  // in plain text or without the identity it was given.
+  const auto& t = mqtt.tls;
+  if (!tls && !(t.ca_file.empty() && t.cert_file.empty())) {
+    throw std::invalid_argument("--ca-file and --client-cert need an ssl:// broker");
+  }
+  if (t.cert_file.empty() != t.key_file.empty()) {
+    throw std::invalid_argument("--client-cert and --client-key go together");
+  }
   if (voltage.size() == 2) {
     guard.voltage = bridge::VoltageLimits{voltage[0], voltage[1]};
   }
