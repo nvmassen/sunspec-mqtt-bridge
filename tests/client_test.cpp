@@ -58,21 +58,27 @@ TEST_F(ModbusClientTest, ExceptionReplyKeepsTheConnection) {
   EXPECT_TRUE(client.connected());
 }
 
-// If the client kept the connection after a timeout, the late reply to the
-// first request would arrive as the answer to the second.
+// After a timeout, the late reply to the first request is still on its way.
+// On the same connection it would arrive in place of the answer to the next
+// request; libmodbus then fails that request too. A new connection doesn't.
+// The next request reads a different block, so the test doesn't depend on
+// libmodbus noticing the mix-up.
 TEST_F(ModbusClientTest, LateReplyIsNotTakenAsTheNextAnswer) {
   Simulator sim;
   auto client = client_for(sim.port(), 100ms);
-  sim.set_response_delay(300ms);
+  sim.set_response_delay(600ms);
 
   const auto start = std::chrono::steady_clock::now();
   EXPECT_THROW(client.read_holding_registers(ss::kMarkerAddress, 2), bridge::ModbusError);
-  EXPECT_LT(std::chrono::steady_clock::now() - start, 300ms);
+  // Gave up at its own timeout rather than waiting for the reply; the margin
+  // is for slow sanitizer builds.
+  EXPECT_LT(std::chrono::steady_clock::now() - start, 600ms);
   EXPECT_FALSE(client.connected());
 
   sim.set_response_delay(0ms);
-  std::this_thread::sleep_for(400ms);  // the late reply has now been sent
-  EXPECT_TRUE(reads_marker(client));
+  std::this_thread::sleep_for(700ms);  // the late reply has now been sent
+  const auto common = client.read_holding_registers(ss::kCommonAddress, ss::kCommonReadCount);
+  EXPECT_EQ(ss::decode_common(common).manufacturer, "Simulator");
 }
 
 TEST_F(ModbusClientTest, ReconnectsAfterTheDeviceRestarts) {

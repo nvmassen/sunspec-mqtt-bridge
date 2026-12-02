@@ -52,19 +52,25 @@ class Reachability {
 };
 
 // Where an inverter must disconnect without delay. Defaults: Belgium, units
-// <= 30 kVA, Synergrid C10/11 ed. 2.3 Annex C.1 Table 8 (Un = 230 V; the
-// 10-minute mean of 253 V doesn't apply to a single reading).
-struct GridLimits {
+// <= 30 kVA, Synergrid C10/11 ed. 2.3 Annex C.1 Table 8.
+struct FrequencyLimits {
   double min_hz = 47.5;
   double max_hz = 51.5;
-  double min_v = 184.0;  // Un - 20 %
-  double max_v = 264.5;  // Un + 15 %
+};
+
+// Phase-to-neutral. No default, because the right values depend on the network:
+// on 3N400 V, C10/11 Table 8 gives 184..264.5 V (Un - 20 % / + 15 %; its
+// 10-minute mean of 253 V doesn't apply to one reading). On 3x230 V, common in
+// Belgium, a three-phase inverter reports about 133 V there.
+struct VoltageLimits {
+  double min_v;
+  double max_v;
 };
 
 enum class Verdict : std::uint8_t {
   Accept,
-  Frozen,      // same registers for too long while producing
-  Impossible,  // energy went down or rose too fast, or producing outside GridLimits
+  Frozen,      // same registers for too long (see Config)
+  Impossible,  // energy went down or rose too fast, or producing outside the limits
 };
 
 // Judges each successful read against the ones before it.
@@ -86,14 +92,13 @@ class ReadingGuard {
     // Bounds how fast the energy counter can rise, so one corrupt read far
     // above the truth cannot become the reference.
     double max_power_w = 0;
-    // Phase-to-neutral voltage. On a 3x230 V network a three-phase inverter
-    // reports about 133 V there, so scale min_v and max_v by 1/sqrt(3).
-    GridLimits grid;
+    FrequencyLimits frequency;
+    std::optional<VoltageLimits> voltage;  // not checked when absent
   };
 
   // Throws std::invalid_argument unless
   // 0 < max_gap < frozen_after < frozen_after_any_state,
-  // max_power_w > 0 and both grid ranges are non-empty.
+  // max_power_w > 0 and both limit ranges are non-empty.
   explicit ReadingGuard(Config config);
 
   // `raw` is the register block `reading` was decoded from, read at `now`.
@@ -108,10 +113,5 @@ class ReadingGuard {
   std::optional<double> accepted_energy_wh_;  // from the last accepted reading
   Clock::time_point accepted_at_;
 };
-
-// Clears a frequency outside `limits`, the same way a point the device does
-// not implement is absent. For readings the guard accepted: while producing,
-// such a frequency already made the whole reading Impossible.
-void drop_implausible(sunspec::InverterReading& reading, const GridLimits& limits);
 
 }  // namespace bridge

@@ -37,7 +37,15 @@ namespace {
 // Any fixed point works: only differences between time points matter.
 constexpr bridge::Clock::time_point t0{};
 
-Reachability reachability() { return Reachability({3, 1s, 4s}); }
+Reachability::Config reachability_config() {
+  Reachability::Config c;
+  c.failures_to_offline = 3;
+  c.backoff_base = 1s;
+  c.backoff_max = 4s;
+  return c;
+}
+
+Reachability reachability() { return Reachability(reachability_config()); }
 
 // A reading in the given state with the given lifetime energy, and a register
 // block that changes whenever `marker` changes.
@@ -55,8 +63,6 @@ Sample sample(ss::OperatingState state, double energy_wh, std::uint16_t marker =
 }
 
 }  // namespace
-
-// --- Reachability ----------------------------------------------------------
 
 TEST(Reachability, StartsOfflineUntilTheFirstSuccess) {
   auto r = reachability();
@@ -123,14 +129,19 @@ TEST(Reachability, SuccessEndsTheBackoff) {
   EXPECT_TRUE(r.should_attempt(t0 + 2s));
 }
 
-// --- ReadingGuard ----------------------------------------------------------
-
 namespace {
 
-// Frozen after 60 s of identical blocks while producing, 20 min in any state;
-// reads at most 10 s apart are one run.
-// 3600 W: the energy counter rises at most 1 Wh per second.
-ReadingGuard guard() { return ReadingGuard({60s, 20min, 10s, 3600.0, {}}); }
+// Short times, so a test can step through a whole run.
+ReadingGuard::Config guard_config() {
+  ReadingGuard::Config c;
+  c.frozen_after = 60s;
+  c.frozen_after_any_state = 20min;
+  c.max_gap = 10s;
+  c.max_power_w = 3600.0;  // the energy counter rises at most 1 Wh per second
+  return c;
+}
+
+ReadingGuard guard() { return ReadingGuard(guard_config()); }
 
 // Checks `s` every 10 s from `from` through `to` and returns the last verdict.
 Verdict repeat(ReadingGuard& g, const Sample& s, bridge::Clock::time_point from,
@@ -227,57 +238,69 @@ TEST(ReadingGuard, EnergyRisingFasterThanMaxPowerIsImpossible) {
 }
 
 // Registers that contradict each other: the inverter would have disconnected.
-// At night 0 V is normal.
-TEST(ReadingGuard, ProducingOutsideTheGridLimitsIsImpossible) {
+TEST(ReadingGuard, ProducingOutsideTheFrequencyLimitsIsImpossible) {
   auto g = guard();
   auto s = sample(ss::OperatingState::Mppt, 1000.0, 1);
-  s.reading.ac_voltage_an_v = 230.0;
   s.reading.ac_frequency_hz = 50.0;
   EXPECT_EQ(g.check(s.raw, s.reading, t0), Verdict::Accept);
-
-  auto low_v = s;
-  low_v.reading.ac_voltage_an_v = 183.9;
-  auto high_v = s;
-  high_v.reading.ac_voltage_an_v = 264.6;
-  auto low_hz = s;
-  low_hz.reading.ac_frequency_hz = 47.4;
-  auto high_hz = s;
-  high_hz.reading.ac_frequency_hz = 51.6;
-  for (const auto& bad : {low_v, high_v, low_hz, high_hz}) {
-    EXPECT_EQ(g.check(bad.raw, bad.reading, t0 + 10s), Verdict::Impossible);
+  for (const double hz : {47.4, 51.6}) {
+    auto bad = s;
+    bad.reading.ac_frequency_hz = hz;
+    EXPECT_EQ(g.check(bad.raw, bad.reading, t0 + 10s), Verdict::Impossible) << hz << " Hz";
   }
-
+  // Not connected, so not bound by the limits: 0 Hz at night is normal.
   auto sleeping = sample(ss::OperatingState::Sleeping, 1000.0, 2);
-  sleeping.reading.ac_voltage_an_v = 0.0;
+  sleeping.reading.ac_frequency_hz = 0.0;
   EXPECT_EQ(g.check(sleeping.raw, sleeping.reading, t0 + 20s), Verdict::Accept);
 }
 
-TEST(GuardConfig, RejectsSettingsThatCannotWork) {
-  EXPECT_THROW(Reachability({0, 1s, 4s}), std::invalid_argument);
-  EXPECT_THROW(Reachability({3, 0s, 4s}), std::invalid_argument);
-  EXPECT_THROW(Reachability({3, 5s, 4s}), std::invalid_argument);
-  EXPECT_THROW(ReadingGuard({60s, 20min, 0s, 3600.0, {}}), std::invalid_argument);
-  EXPECT_THROW(ReadingGuard({60s, 20min, 60s, 3600.0, {}}), std::invalid_argument);
-  EXPECT_THROW(ReadingGuard({60s, 60s, 10s, 3600.0, {}}), std::invalid_argument);
-  EXPECT_THROW(ReadingGuard({60s, 20min, 10s, 0.0, {}}), std::invalid_argument);
-  EXPECT_THROW(ReadingGuard({60s, 20min, 10s, 3600.0, {51.5, 47.5, 184.0, 264.5}}),
-               std::invalid_argument);
+// Without configured limits, 133 V (phase to neutral on a 3x230 V network)
+// must not refuse every reading.
+TEST(ReadingGuard, VoltageIsOnlyCheckedWhenConfigured) {
+  auto s = sample(ss::OperatingState::Mppt, 1000.0, 1);
+  s.reading.ac_voltage_an_v = 133.0;
+  EXPECT_EQ(guard().check(s.raw, s.reading, t0), Verdict::Accept);
+
+  auto config = guard_config();
+  config.voltage = bridge::VoltageLimits{184.0, 264.5};
+  ReadingGuard g(config);
+  EXPECT_EQ(g.check(s.raw, s.reading, t0), Verdict::Impossible);
+  s.reading.ac_voltage_an_v = 264.6;
+  EXPECT_EQ(g.check(s.raw, s.reading, t0 + 10s), Verdict::Impossible);
+  s.reading.ac_voltage_an_v = 230.0;
+  EXPECT_EQ(g.check(s.raw, s.reading, t0 + 20s), Verdict::Accept);
 }
 
-TEST(DropImplausible, ClearsFrequencyOutsideGridLimits) {
-  const bridge::GridLimits limits;
-  ss::InverterReading r;
-  r.ac_frequency_hz = 51.6;
-  r.ac_power_w = 2840.0;
-  bridge::drop_implausible(r, limits);
-  EXPECT_FALSE(r.ac_frequency_hz.has_value());
-  EXPECT_EQ(r.ac_power_w, 2840.0);
+namespace {
 
-  r.ac_frequency_hz = 47.4;
-  bridge::drop_implausible(r, limits);
-  EXPECT_FALSE(r.ac_frequency_hz.has_value());
+// Builds a Guard from `config` after `change` broke one field.
+template <typename Guard, typename Change>
+bool rejects(typename Guard::Config config, Change change) {
+  change(config);
+  try {
+    [[maybe_unused]] const Guard guard(config);
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
+  return false;
+}
 
-  r.ac_frequency_hz = 51.5;
-  bridge::drop_implausible(r, limits);
-  EXPECT_EQ(r.ac_frequency_hz, 51.5);
+}  // namespace
+
+TEST(GuardConfig, RejectsSettingsThatCannotWork) {
+  const auto r = reachability_config();
+  EXPECT_FALSE(rejects<Reachability>(r, [](auto&) {}));
+  EXPECT_TRUE(rejects<Reachability>(r, [](auto& c) { c.failures_to_offline = 0; }));
+  EXPECT_TRUE(rejects<Reachability>(r, [](auto& c) { c.backoff_base = 0s; }));
+  EXPECT_TRUE(rejects<Reachability>(r, [](auto& c) { c.backoff_base = c.backoff_max + 1s; }));
+
+  const auto g = guard_config();
+  EXPECT_FALSE(rejects<ReadingGuard>(g, [](auto&) {}));
+  EXPECT_TRUE(rejects<ReadingGuard>(g, [](auto& c) { c.max_gap = 0s; }));
+  EXPECT_TRUE(rejects<ReadingGuard>(g, [](auto& c) { c.max_gap = c.frozen_after; }));
+  EXPECT_TRUE(rejects<ReadingGuard>(g, [](auto& c) { c.frozen_after = c.frozen_after_any_state; }));
+  EXPECT_TRUE(rejects<ReadingGuard>(g, [](auto& c) { c.max_power_w = 0.0; }));
+  EXPECT_TRUE(rejects<ReadingGuard>(g, [](auto& c) { c.frequency = {51.5, 47.5}; }));
+  EXPECT_TRUE(
+      rejects<ReadingGuard>(g, [](auto& c) { c.voltage = bridge::VoltageLimits{264.5, 184.0}; }));
 }

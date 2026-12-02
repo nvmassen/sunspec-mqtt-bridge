@@ -48,10 +48,11 @@ ReadingGuard::ReadingGuard(Config config) : config_(config) {
   if (config.max_gap <= std::chrono::milliseconds::zero() ||
       config.max_gap >= config.frozen_after ||
       config.frozen_after >= config.frozen_after_any_state || !(config.max_power_w > 0) ||
-      !(config.grid.min_hz < config.grid.max_hz) || !(config.grid.min_v < config.grid.max_v)) {
+      !(config.frequency.min_hz < config.frequency.max_hz) ||
+      (config.voltage && !(config.voltage->min_v < config.voltage->max_v))) {
     throw std::invalid_argument(
         "ReadingGuard: needs 0 < max_gap < frozen_after < frozen_after_any_state, "
-        "max_power_w > 0 and min < max in grid");
+        "max_power_w > 0 and min < max in the limits");
   }
 }
 
@@ -82,9 +83,10 @@ Verdict ReadingGuard::check(const std::vector<std::uint16_t>& raw,
   const auto outside = [](const std::optional<double>& v, double lo, double hi) {
     return v && (*v < lo || *v > hi);
   };
-  const GridLimits& grid = config_.grid;
-  if (producing && (outside(reading.ac_voltage_an_v, grid.min_v, grid.max_v) ||
-                    outside(reading.ac_frequency_hz, grid.min_hz, grid.max_hz))) {
+  const auto& hz = config_.frequency;
+  const auto& volts = config_.voltage;
+  if (producing && (outside(reading.ac_frequency_hz, hz.min_hz, hz.max_hz) ||
+                    (volts && outside(reading.ac_voltage_an_v, volts->min_v, volts->max_v)))) {
     return Verdict::Impossible;
   }
 
@@ -104,13 +106,6 @@ Verdict ReadingGuard::check(const std::vector<std::uint16_t>& raw,
     accepted_at_ = now;
   }
   return Verdict::Accept;
-}
-
-void drop_implausible(sunspec::InverterReading& reading, const GridLimits& limits) {
-  const auto& hz = reading.ac_frequency_hz;
-  if (hz && (*hz < limits.min_hz || *hz > limits.max_hz)) {
-    reading.ac_frequency_hz.reset();
-  }
 }
 
 }  // namespace bridge
