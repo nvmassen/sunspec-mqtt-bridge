@@ -11,11 +11,13 @@ FetchContent_MakeAvailable(googletest json)
 include(GoogleTest)
 
 add_executable(unit_tests
+  bridge_test.cpp
   buffer_test.cpp
   client_test.cpp
   guard_rails_test.cpp
   mqtt_publisher_test.cpp
   payload_test.cpp
+  queue_test.cpp
   sunspec_test.cpp)
 target_link_libraries(unit_tests PRIVATE
   bridge_sim bridge_warnings GTest::gtest_main nlohmann_json::nlohmann_json PkgConfig::ZSTD)

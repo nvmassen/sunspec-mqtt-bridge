@@ -41,6 +41,23 @@ TSan matches the suppressions in [tests/tsan.supp](tests/tsan.supp) by function 
 a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` and put
 `llvm-symbolizer` on `PATH`, or every Paho race is reported.
 
+## Usage
+
+All settings are flags; `--help` lists them with their defaults. Two are required:
+
+```bash
+build/default/sunspec-mqtt-bridge --host 192.168.1.50 --max-power-w 5000 --mqtt tcp://localhost:1883
+```
+
+This reads the inverter every 5 s, buffers in `bridge.db`, and every 60 s sends what is
+buffered to `sunspec/readings`. Ctrl-C or SIGTERM stops it; unsent readings stay in the file and
+go out on the next run. A batch is zstd-compressed protobuf ([proto/reading.proto](proto/reading.proto));
+to read one:
+
+```bash
+mosquitto_sub -t sunspec/readings -C 1 -N | zstd -dc | protoc -I proto --decode=sunspec_bridge.Batch proto/reading.proto
+```
+
 ## Decisions
 
 | Choice | Why |
