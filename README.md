@@ -28,8 +28,11 @@ flowchart LR
 Needs CMake, pkg-config and libmodbus (`apt install libmodbus-dev` or `brew install libmodbus`).
 
 ```bash
-cmake -S . -B build && cmake --build build && ctest --test-dir build
+cmake --preset default && cmake --build --preset default && ctest --preset default
 ```
+
+Presets `asan` (AddressSanitizer + UBSan) and `tsan` (ThreadSanitizer) build the same
+tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
 
 ## Decisions
 
