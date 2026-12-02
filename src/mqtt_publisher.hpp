@@ -1,15 +1,13 @@
 #pragma once
 
-// Publishes buffered readings to an MQTT broker at QoS 1, plus a retained
-// "online"/"offline" status the consumers can trust.
+// Publishes batches of buffered readings to an MQTT broker at QoS 1, plus a
+// retained "online"/"offline" status the consumers can trust.
 
 #include <mqtt/async_client.h>
 
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <string>
-#include <vector>
 
 #include "buffer.hpp"
 
@@ -36,20 +34,20 @@ class MqttPublisher {
   MqttPublisher(MqttPublisher&&) = delete;
   MqttPublisher& operator=(MqttPublisher&&) = delete;
 
-  // Connects first if needed; throws mqtt::exception if that fails. Returns
-  // the seqs the broker acknowledged, in order. Stops at the first record
-  // that isn't acknowledged in time, so a dead connection costs one timeout
-  // per batch, not one per record.
-  std::vector<std::int64_t> publish(const std::vector<Record>& records);
+  // Connects first if needed; throws mqtt::exception if that fails. True
+  // once the broker acknowledged the message, false if it didn't in time or
+  // the connection dropped; the next call reconnects.
+  bool publish(const std::string& payload);
 
  private:
   MqttConfig config_;
   mqtt::async_client client_;
 };
 
-// Publishes up to `batch` buffered records, newest first, and removes the
-// ones the broker acknowledged; the rest wait for the next call. Returns how
-// many were removed. Throws like MqttPublisher::publish().
+// Sends up to `batch` buffered readings, newest first, as one message, and
+// removes them once the broker acknowledged it. Returns how many were
+// removed: 0 when the buffer is empty or the broker didn't acknowledge.
+// Throws like MqttPublisher::publish().
 std::size_t forward(Buffer& buffer, MqttPublisher& publisher, std::size_t batch);
 
 }  // namespace bridge

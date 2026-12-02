@@ -1,0 +1,34 @@
+// The wire format consumers receive. One MQTT message is one zstd-compressed
+// Batch.
+
+syntax = "proto3";
+
+package sunspec_bridge;
+
+// One accepted inverter reading. A point the device doesn't implement stays
+// unset, never 0.
+message Reading {
+  // Together they identify the reading, so consumers can drop the duplicates
+  // at-least-once delivery brings.
+  string serial = 1;
+  int64 time_ms = 2;  // Unix time of the read
+
+  uint32 sunspec_model = 3;  // 101, 102 or 103
+  optional double ac_current_a = 4;
+  optional double ac_voltage_an_v = 5;
+  optional double ac_power_w = 6;
+  optional double ac_frequency_hz = 7;
+  optional double ac_energy_wh = 8;
+  optional double dc_voltage_v = 9;
+  optional double dc_power_w = 10;
+  optional double heat_sink_temp_c = 11;
+  optional uint32 state = 12;  // SunSpec St, so consumers can use the model's own table
+}
+
+message Batch {
+  // Newest first: after an outage the current state arrives first.
+  repeated Reading readings = 1;
+  // Unix time this message was sent; minus a reading's time_ms, how late it
+  // is. A batch retried after an outage carries the time of the retry.
+  int64 sent_ms = 2;
+}

@@ -26,6 +26,13 @@ target_compile_options(bridge_warnings INTERFACE
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBMODBUS REQUIRED IMPORTED_TARGET libmodbus)
+pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
+# Recent protobuf ships a CMake package (it also pulls in Abseil); older
+# distro builds, like Ubuntu 24.04's 3.21, only work with CMake's module.
+find_package(Protobuf CONFIG QUIET)
+if(NOT Protobuf_FOUND)
+  find_package(Protobuf REQUIRED)
+endif()
 find_package(Threads REQUIRED)
 
 include(FetchContent)
@@ -60,16 +67,22 @@ foreach(option PAHO_BUILD_SHARED PAHO_WITH_SSL)
 endforeach()
 FetchContent_MakeAvailable(PahoMqttCpp)
 
+add_library(bridge_proto STATIC proto/reading.proto)
+protobuf_generate(TARGET bridge_proto)
+target_include_directories(bridge_proto SYSTEM PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(bridge_proto PUBLIC protobuf::libprotobuf)
+
 add_library(bridge_core STATIC
   src/buffer.cpp
   src/guard_rails.cpp
   src/modbus_client.cpp
   src/mqtt_publisher.cpp
+  src/payload.cpp
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
 target_link_libraries(bridge_core
-  PUBLIC PkgConfig::LIBMODBUS SQLiteCpp PahoMqttCpp::paho-mqttpp3-static
-  PRIVATE bridge_warnings)
+  PUBLIC PkgConfig::LIBMODBUS SQLiteCpp PahoMqttCpp::paho-mqttpp3-static bridge_proto
+  PRIVATE bridge_warnings PkgConfig::ZSTD)
 
 add_library(bridge_sim STATIC
   sim/simulator.cpp)

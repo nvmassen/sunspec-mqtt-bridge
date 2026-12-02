@@ -15,7 +15,7 @@ flowchart LR
   end
   queue["Bounded queue"]
   subgraph publisher["Publisher thread"]
-    buffer["SQLite buffer<br/>newest first"] --> mqtt["MQTT client<br/>QoS 1, delete after PUBACK"]
+    buffer["SQLite buffer<br/>newest first"] --> mqtt["MQTT client<br/>zstd protobuf batches,<br/>QoS 1, delete after PUBACK"]
   end
   broker["Mosquitto<br/>readings + retained status"]
   inv --> client
@@ -25,16 +25,17 @@ flowchart LR
 
 ## Build
 
-Needs CMake, pkg-config, libmodbus and SQLite, plus mosquitto for the tests
-(`apt install libmodbus-dev libsqlite3-dev mosquitto` or `brew install libmodbus mosquitto`;
-macOS ships SQLite).
+Needs CMake, pkg-config, libmodbus, SQLite, protobuf and zstd, plus mosquitto for the tests
+(`apt install libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler libzstd-dev mosquitto`
+or `brew install libmodbus protobuf zstd mosquitto`; macOS ships SQLite).
 
 ```bash
 cmake --preset default && cmake --build --preset default && ctest --preset default
 ```
 
 Presets `asan` (AddressSanitizer + UBSan) and `tsan` (ThreadSanitizer) build the same
-tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
+tests with runtime checks. Tests run 8 at a time; each publisher test starts its own broker on a
+free port. Static analysis, our files only: `run-clang-tidy -p build/default "$PWD/(src|sim|tests)/"`.
 
 TSan matches the suppressions in [tests/tsan.supp](tests/tsan.supp) by function name, so it needs
 a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` and put
@@ -48,7 +49,9 @@ a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` a
 | libmodbus for client and simulator | Replaced the hand-written socket layer and Modbus client the agent first proposed. |
 | One RAII wrapper per C handle (libmodbus) | The destructor closes it on every path; return codes become exceptions. |
 | Drop the Modbus connection after any error except an exception reply | A late reply would otherwise arrive in place of the answer to the next request. |
-| nlohmann/json | Device strings end up in payloads; escaping by hand is error-prone. |
+| Protobuf readings, sent in zstd-compressed batches ([proto/reading.proto](proto/reading.proto)) | Size on a metered link: one reading is too short to compress, a batch of them is mostly repetition. Every reading carries serial and read time, every batch its send time. Consumers dedupe on (serial, time_ms). |
+| A batch is acknowledged, and deleted, as a whole | One PUBACK per batch; if it doesn't come, the whole batch is sent again and consumers drop the duplicates. |
+| Protobuf and zstd from the system, not FetchContent | Building protobuf also builds Abseil, which takes minutes for every build preset. |
 | Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by read timestamp. |
 | Delete from buffer after PUBACK | At-least-once: consumers drop duplicates by device serial and read timestamp, both in every payload. Not by `seq` alone: if the buffer file is lost, `seq` starts over. |
 | Bounded buffer drops the oldest when full, and counts the drops | A long outage can't fill the disk, and the current state survives it. |

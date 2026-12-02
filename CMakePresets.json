@@ -27,7 +27,12 @@
     { "name": "tsan", "configurePreset": "tsan" }
   ],
   "testPresets": [
-    { "name": "default", "configurePreset": "default", "output": { "outputOnFailure": true } },
+    {
+      "name": "default",
+      "configurePreset": "default",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 8 }
+    },
     { "name": "asan", "inherits": "default", "configurePreset": "asan" },
     { "name": "tsan", "inherits": "default", "configurePreset": "tsan" }
   ]

@@ -100,6 +100,13 @@ TEST_F(BufferTest, SurvivesARestartWithoutReusingSeq) {
   EXPECT_GT(b.push("new"), last);
 }
 
+TEST_F(BufferTest, KeepsBinaryPayloadsIntact) {
+  Buffer b(path(), 10);
+  const std::string bytes("\x08\x00\xff\x80", 4);  // a NUL and invalid UTF-8
+  b.push(bytes);
+  EXPECT_EQ(b.newest(1).at(0).payload, bytes);
+}
+
 TEST_F(BufferTest, RejectsWhatCannotWork) {
   EXPECT_THROW(Buffer(path(), 0), std::invalid_argument);
   std::ofstream(path()) << "not an SQLite file, e.g. a wrong path in the config";

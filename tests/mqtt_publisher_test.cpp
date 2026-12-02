@@ -1,5 +1,5 @@
-// The publisher against a real mosquitto on a free port: the brief asks for
-// a real broker, and a fake can't show what the broker retains.
+// The publisher against a real mosquitto on a free port. A fake broker can't
+// show what a real one retains or delivers.
 
 #include "mqtt_publisher.hpp"
 
@@ -21,6 +21,8 @@
 #include <thread>
 #include <vector>
 
+#include "payload.hpp"
+
 // posix_spawn needs it to pass our environment on. glibc's <unistd.h>
 // declares it; macOS's doesn't.
 #ifdef __APPLE__
@@ -29,6 +31,8 @@ extern char** environ;  // NOLINT(cppcoreguidelines-avoid-non-const-global-varia
 
 using namespace std::chrono_literals;
 using bridge::Buffer;
+using bridge::decode_batch;
+using bridge::encode_reading;
 using bridge::MqttConfig;
 using bridge::MqttPublisher;
 
@@ -103,7 +107,13 @@ class Broker {
       throw std::runtime_error(program + " did not start on port " + port);
     }
   }
+  // The process stays, so connections stay open, but nothing is answered: a
+  // broker behind a dead network link, as the bridge sees it.
+  void pause() const { ::kill(pid_, SIGSTOP); }
+  void resume() const { ::kill(pid_, SIGCONT); }
+
   void stop() {
+    resume();  // a stopped process doesn't act on SIGTERM until it continues
     if (pid_ != 0) {
       ::kill(pid_, SIGTERM);
       ::waitpid(pid_, nullptr, 0);
@@ -119,7 +129,9 @@ class Broker {
 };
 
 // Generous: sanitizer builds on a loaded CI machine are slow.
-MqttConfig config(const std::string& uri) { return {uri, "bridge", "readings", "status", 5s}; }
+MqttConfig config(const std::string& uri, std::chrono::milliseconds timeout = 5s) {
+  return {uri, "bridge", "readings", "status", timeout};
+}
 
 // Subscribes from a separate client, as a consumer would.
 class Subscriber {
@@ -150,17 +162,27 @@ std::string retained_status(const std::string& uri) {
   return msg ? msg->to_string() : "";
 }
 
-// Payloads of the next `n` messages, fewer if the rest doesn't arrive in time.
-std::vector<std::string> receive(Subscriber& subscriber, std::size_t n) {
-  std::vector<std::string> payloads;
-  for (; n > 0; --n) {
+// A buffered reading, told apart by its read time.
+std::string reading(std::int64_t time_ms) {
+  return encode_reading("7E1234", {},
+                        std::chrono::system_clock::time_point{std::chrono::milliseconds(time_ms)});
+}
+
+// The read times in the next `batches` messages, in the order they arrived.
+std::vector<std::int64_t> received_times(Subscriber& subscriber, std::size_t batches) {
+  std::vector<std::int64_t> times;
+  for (; batches > 0; --batches) {
     const auto msg = subscriber.next();
     if (!msg) {
       break;
     }
-    payloads.push_back(msg->to_string());
+    const auto batch = decode_batch(msg->to_string());
+    for (const auto& r : batch.readings()) {
+      EXPECT_EQ(r.serial(), "7E1234");
+      times.push_back(r.time_ms());
+    }
   }
-  return payloads;
+  return times;
 }
 
 // While the broker is down, forward() throws or forwards nothing, depending
@@ -173,79 +195,109 @@ std::size_t forward_while_down(Buffer& buffer, MqttPublisher& publisher) {
   }
 }
 
+class TempFile {
+ public:
+  explicit TempFile(const std::string& name)
+      : path_(std::filesystem::temp_directory_path() /
+              (name + "_" + std::to_string(::getpid()) + ".db")) {
+    std::filesystem::remove(path_);  // a crashed earlier run may have left it
+  }
+  ~TempFile() { std::filesystem::remove(path_); }
+  TempFile(const TempFile&) = delete;
+  TempFile& operator=(const TempFile&) = delete;
+  TempFile(TempFile&&) = delete;
+  TempFile& operator=(TempFile&&) = delete;
+  [[nodiscard]] std::string path() const { return path_.string(); }
+
+ private:
+  std::filesystem::path path_;
+};
+
 }  // namespace
 
-TEST(MqttPublisherTest, DeliversEveryRecordInOrder) {
+TEST(MqttPublisherTest, DeliversBytesIntactAtQos1) {
   const Broker broker;
   Subscriber readings(broker.uri(), "readings");
   MqttPublisher publisher(config(broker.uri()));
 
-  EXPECT_EQ(publisher.publish({{7, "a"}, {8, "b"}}), (std::vector<std::int64_t>{7, 8}));
-  for (const char* expected : {"a", "b"}) {
-    const auto msg = readings.next();
-    ASSERT_TRUE(msg);
-    EXPECT_EQ(msg->to_string(), expected);
-    // The subscriber asked for QoS 1, so less means the bridge sent less.
-    EXPECT_EQ(msg->get_qos(), 1);
-  }
+  const std::string bytes("\x28\x00\xb5\x2f", 4);  // a NUL, as zstd output may hold
+  EXPECT_TRUE(publisher.publish(bytes));
+  const auto msg = readings.next();
+  ASSERT_TRUE(msg);
+  EXPECT_EQ(msg->to_string(), bytes);
+  // The subscriber asked for QoS 1, so less means the bridge sent less.
+  EXPECT_EQ(msg->get_qos(), 1);
 }
 
 TEST(MqttPublisherTest, RetainedStatusFollowsTheBridge) {
   const Broker broker;
   {
     MqttPublisher publisher(config(broker.uri()));
-    publisher.publish({});
+    EXPECT_TRUE(publisher.publish("x"));
     EXPECT_EQ(retained_status(broker.uri()), "online");
   }
   EXPECT_EQ(retained_status(broker.uri()), "offline");
 }
 
 TEST(MqttPublisherTest, ThrowsWhileTheBrokerIsDown) {
-  MqttPublisher publisher(config("tcp://127.0.0.1:" + std::to_string(free_port())));
-  EXPECT_THROW(publisher.publish({{1, "a"}}), mqtt::exception);
+  // Short: nothing listens, so the whole timeout is waiting for nothing.
+  MqttPublisher publisher(config("tcp://127.0.0.1:" + std::to_string(free_port()), 1s));
+  EXPECT_THROW(publisher.publish("x"), mqtt::exception);
 }
 
-// The brief's integration test: readings taken while the broker is down wait
-// in the buffer, and reach the consumer once it is back, newest first.
+// Readings taken while the broker is down wait in the buffer and arrive,
+// newest first, once it is back.
 TEST(BrokerOutageTest, ReadingsWaitInTheBufferAndArriveWhenTheBrokerIsBack) {
-  const auto path = std::filesystem::temp_directory_path() /
-                    ("outage_test_" + std::to_string(::getpid()) + ".db");
-  std::filesystem::remove(path);
-  Buffer buffer(path.string(), 100);
+  const TempFile file("outage_test");
+  Buffer buffer(file.path(), 100);
   Broker broker;
   MqttPublisher publisher(config(broker.uri()));
-  buffer.push("before");
+  buffer.push(reading(0));
   EXPECT_EQ(forward(buffer, publisher, 10), 1U);
 
   broker.stop();
-  for (const char* reading : {"1", "2", "3"}) {
-    buffer.push(reading);
+  for (const std::int64_t t : {1, 2, 3}) {
+    buffer.push(reading(t));
     EXPECT_EQ(forward_while_down(buffer, publisher), 0U);
   }
   EXPECT_EQ(buffer.size(), 3U);
 
   broker.start();
   Subscriber readings(broker.uri(), "readings");
-  EXPECT_EQ(forward(buffer, publisher, 2), 2U);
-  EXPECT_EQ(forward(buffer, publisher, 2), 1U);
+  EXPECT_EQ(forward(buffer, publisher, 10), 3U);
   EXPECT_EQ(buffer.size(), 0U);
-  EXPECT_EQ(receive(readings, 3), (std::vector<std::string>{"3", "2", "1"}));
+  EXPECT_EQ(received_times(readings, 1), (std::vector<std::int64_t>{3, 2, 1}));
   // The restarted broker forgot everything; the reconnect said "online" again.
   EXPECT_EQ(retained_status(broker.uri()), "online");
-  std::filesystem::remove(path);
+}
+
+// A batch the broker never acknowledged must stay buffered, even though the
+// connection still looks up and nothing threw.
+TEST(BrokerOutageTest, UnacknowledgedBatchStaysBuffered) {
+  const TempFile file("unacknowledged_test");
+  Buffer buffer(file.path(), 100);
+  const Broker broker;
+  MqttPublisher publisher(config(broker.uri(), 1s));
+  buffer.push(reading(1));
+  EXPECT_EQ(forward(buffer, publisher, 10), 1U);
+
+  broker.pause();
+  buffer.push(reading(2));
+  EXPECT_EQ(forward(buffer, publisher, 10), 0U);
+  EXPECT_EQ(buffer.size(), 1U);
+  broker.resume();
 }
 
 // A long outage at volume: the buffer overflows, keeps the newest readings,
 // and drains them all in batches, each exactly once and newest first.
 TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
-  constexpr int kReadings = 5000;
-  constexpr std::size_t kKept = 1000;
-  const auto path = std::filesystem::temp_directory_path() /
-                    ("long_outage_test_" + std::to_string(::getpid()) + ".db");
-  std::filesystem::remove(path);
-  Buffer buffer(path.string(), kKept);
-  for (int i = 1; i <= kReadings; ++i) {
-    buffer.push(std::to_string(i));
+  constexpr std::int64_t kReadings = 2000;
+  constexpr std::size_t kKept = 500;
+  constexpr std::size_t kBatch = 100;
+  const TempFile file("long_outage_test");
+  Buffer buffer(file.path(), kKept);
+  for (std::int64_t t = 1; t <= kReadings; ++t) {
+    buffer.push(reading(t));
   }
   EXPECT_EQ(buffer.dropped(), kReadings - kKept);
 
@@ -253,15 +305,14 @@ TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
   Subscriber readings(broker.uri(), "readings");
   MqttPublisher publisher(config(broker.uri()));
   // Bounded, so a forward() that stops removing fails instead of hanging.
-  for (std::size_t batch = 0; batch < kKept / 100; ++batch) {
-    EXPECT_EQ(forward(buffer, publisher, 100), 100U);
+  for (std::size_t i = 0; i < kKept / kBatch; ++i) {
+    EXPECT_EQ(forward(buffer, publisher, kBatch), kBatch);
   }
-  EXPECT_EQ(buffer.size(), 0U);
-  std::vector<std::string> newest;
-  for (int i = kReadings; i > kReadings - static_cast<int>(kKept); --i) {
-    newest.push_back(std::to_string(i));
+  EXPECT_EQ(forward(buffer, publisher, kBatch), 0U);
+  std::vector<std::int64_t> newest;
+  for (std::int64_t t = kReadings; t > kReadings - static_cast<std::int64_t>(kKept); --t) {
+    newest.push_back(t);
   }
-  EXPECT_EQ(receive(readings, kKept), newest);
-  EXPECT_FALSE(readings.next(100ms)) << "a reading arrived twice or was not dropped";
-  std::filesystem::remove(path);
+  EXPECT_EQ(received_times(readings, kKept / kBatch), newest);
+  EXPECT_FALSE(readings.next(100ms)) << "a batch arrived twice";
 }

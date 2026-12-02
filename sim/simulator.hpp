@@ -60,7 +60,7 @@ class Simulator {
   std::uint16_t port_;
   std::atomic<std::chrono::milliseconds::rep> delay_ms_{0};
   std::atomic<bool> stop_{false};
-  std::thread thread_;  // started at the end of the constructor
+  std::thread thread_;
 };
 
 }  // namespace bridge::sim

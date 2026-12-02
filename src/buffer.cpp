@@ -29,7 +29,7 @@ Buffer::Buffer(const std::string& path, std::size_t max_rows)
   // highest after it was removed.
   db_.exec(
       "CREATE TABLE IF NOT EXISTS readings ("
-      "seq INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)");
+      "seq INTEGER PRIMARY KEY AUTOINCREMENT, payload BLOB NOT NULL)");
 }
 
 std::int64_t Buffer::push(const std::string& payload) {
@@ -37,7 +37,8 @@ std::int64_t Buffer::push(const std::string& payload) {
   // more than max_rows records. Rolls back if anything below throws.
   SQLite::Transaction transaction(db_);
   SQLite::Statement insert(db_, "INSERT INTO readings (payload) VALUES (?)");
-  insert.bind(1, payload);
+  // As a blob: a serialized protobuf is bytes, not text.
+  insert.bind(1, payload.data(), static_cast<int>(payload.size()));
   insert.exec();
   const std::int64_t seq = db_.getLastInsertRowid();
 

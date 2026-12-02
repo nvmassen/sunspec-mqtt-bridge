@@ -4,6 +4,8 @@
 #include <iostream>
 #include <utility>
 
+#include "payload.hpp"
+
 namespace bridge {
 namespace {
 
@@ -31,7 +33,7 @@ MqttPublisher::~MqttPublisher() {
   }
 }
 
-std::vector<std::int64_t> MqttPublisher::publish(const std::vector<Record>& records) {
+bool MqttPublisher::publish(const std::string& payload) {
   if (!client_.is_connected()) {
     const auto options = mqtt::connect_options_builder()
                              .connect_timeout(config_.timeout)
@@ -45,32 +47,24 @@ std::vector<std::int64_t> MqttPublisher::publish(const std::vector<Record>& reco
     client_.publish(config_.status_topic, "online", kQos, kRetained)->wait_for(config_.timeout);
   }
 
-  // All sent before waiting on any: one round trip per batch, not per record.
-  std::vector<mqtt::delivery_token_ptr> tokens;
-  tokens.reserve(records.size());
-  for (const auto& r : records) {
-    tokens.push_back(client_.publish(config_.topic, r.payload, kQos, !kRetained));
-  }
-
-  std::vector<std::int64_t> acknowledged;
   try {
-    for (std::size_t i = 0; i < tokens.size() && tokens[i]->wait_for(config_.timeout); ++i) {
-      acknowledged.push_back(records[i].seq);
-    }
+    return client_.publish(config_.topic, payload, kQos, !kRetained)->wait_for(config_.timeout);
   } catch (const mqtt::exception& e) {
-    // Keep what was acknowledged; the next call reconnects, and throws if the
-    // broker is really gone.
-    std::clog << "MQTT: connection lost mid-batch: " << e.what() << '\n';
+    std::clog << "MQTT: connection lost while publishing: " << e.what() << '\n';
+    return false;
   }
-  return acknowledged;
 }
 
 std::size_t forward(Buffer& buffer, MqttPublisher& publisher, std::size_t batch) {
-  const auto acknowledged = publisher.publish(buffer.newest(batch));
-  for (const auto seq : acknowledged) {
-    buffer.remove(seq);
+  const auto records = buffer.newest(batch);
+  if (records.empty() ||
+      !publisher.publish(encode_batch(records, std::chrono::system_clock::now()))) {
+    return 0;
   }
-  return acknowledged.size();
+  for (const auto& r : records) {
+    buffer.remove(r.seq);
+  }
+  return records.size();
 }
 
 }  // namespace bridge
