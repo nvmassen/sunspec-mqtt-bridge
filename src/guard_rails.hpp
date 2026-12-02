@@ -63,8 +63,8 @@ struct FrequencyLimits {
 // 10-minute mean of 253 V doesn't apply to one reading). On 3x230 V, common in
 // Belgium, a three-phase inverter reports about 133 V there.
 struct VoltageLimits {
-  double min_v;
-  double max_v;
+  double min_v{};
+  double max_v{};
 };
 
 enum class Verdict : std::uint8_t {

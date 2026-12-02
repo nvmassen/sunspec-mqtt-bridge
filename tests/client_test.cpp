@@ -37,7 +37,7 @@ bool reads_marker(ModbusClient& client) {
 }  // namespace
 
 TEST_F(ModbusClientTest, ReadsAndDecodesTheSimulator) {
-  Simulator sim;
+  const Simulator sim;
   auto client = client_for(sim.port());
   EXPECT_TRUE(reads_marker(client));
   const auto common = client.read_holding_registers(ss::kCommonAddress, ss::kCommonReadCount);
@@ -47,7 +47,7 @@ TEST_F(ModbusClientTest, ReadsAndDecodesTheSimulator) {
 }
 
 TEST_F(ModbusClientTest, ExceptionReplyKeepsTheConnection) {
-  Simulator sim;
+  const Simulator sim;
   auto client = client_for(sim.port());
   try {
     client.read_holding_registers(1, 1);

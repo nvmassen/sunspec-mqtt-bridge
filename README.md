@@ -41,12 +41,14 @@ tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
 |---|---|
 | Use a maintained library wherever one exists | Our code is only the domain logic: SunSpec, buffering, guard rails. |
 | libmodbus for client and simulator | Replaced the hand-written socket layer and Modbus client the agent first proposed. |
-| One RAII wrapper per C handle | The destructor closes it on every path; return codes become exceptions. |
+| One RAII wrapper per C handle (libmodbus) | The destructor closes it on every path; return codes become exceptions. |
 | Drop the Modbus connection after any error except an exception reply | A late reply would otherwise arrive in place of the answer to the next request. |
 | nlohmann/json | Device strings end up in payloads; escaping by hand is error-prone. |
 | Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by read timestamp. |
 | Delete from buffer after PUBACK | At-least-once: consumers drop duplicates by device serial and read timestamp, both in every payload. Not by `seq` alone: if the buffer file is lost, `seq` starts over. |
 | Bounded buffer drops the oldest when full, and counts the drops | A long outage can't fill the disk, and the current state survives it. |
+| SQLite's default durability (no WAL with `synchronous=NORMAL`) | NORMAL can lose the last commits on a power cut, which breaks at-least-once; a sync every few seconds is cheap. |
+| SQLiteCpp over the SQLite C API | What a larger C++ project would use: RAII, transactions and exceptions come with the library, so our own code stays domain logic. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
 | Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
 | An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |

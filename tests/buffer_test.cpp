@@ -1,5 +1,6 @@
 #include "buffer.hpp"
 
+#include <SQLiteCpp/Exception.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -102,5 +103,5 @@ TEST_F(BufferTest, SurvivesARestartWithoutReusingSeq) {
 TEST_F(BufferTest, RejectsWhatCannotWork) {
   EXPECT_THROW(Buffer(path(), 0), std::invalid_argument);
   std::ofstream(path()) << "not an SQLite file, e.g. a wrong path in the config";
-  EXPECT_THROW(Buffer(path(), 10), bridge::BufferError);
+  EXPECT_THROW(Buffer(path(), 10), SQLite::Exception);
 }

@@ -27,11 +27,21 @@ target_compile_options(bridge_warnings INTERFACE
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBMODBUS REQUIRED IMPORTED_TARGET libmodbus)
 find_package(Threads REQUIRED)
-find_package(SQLite3 REQUIRED)
-# CMake 4.1 renamed the target; Ubuntu 24.04 ships CMake 3.28.
-if(NOT TARGET SQLite3::SQLite3)
-  add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
-endif()
+
+include(FetchContent)
+FetchContent_Declare(SQLiteCpp
+  URL https://github.com/SRombauts/SQLiteCpp/archive/refs/tags/3.4.0.tar.gz
+  URL_HASH SHA256=9910ad8bc0a821856bd6d9fa7cb0b457883108f2b803700256b451077ed6dc05
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+# The system SQLite instead of the copy SQLiteCpp bundles; its lint and
+# install steps are not ours to run.
+set(SQLITECPP_INTERNAL_SQLITE OFF CACHE INTERNAL "")
+set(SQLITECPP_RUN_CPPLINT OFF CACHE INTERNAL "")
+set(SQLITECPP_RUN_CPPCHECK OFF CACHE INTERNAL "")
+set(SQLITECPP_INSTALL OFF CACHE INTERNAL "")
+# We never load extensions, and macOS's system SQLite is built without them.
+set(SQLITE_OMIT_LOAD_EXTENSION ON CACHE INTERNAL "")
+FetchContent_MakeAvailable(SQLiteCpp)
 
 add_library(bridge_core STATIC
   src/buffer.cpp
@@ -40,8 +50,8 @@ add_library(bridge_core STATIC
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
 target_link_libraries(bridge_core
-  PUBLIC PkgConfig::LIBMODBUS
-  PRIVATE SQLite3::SQLite3 bridge_warnings)
+  PUBLIC PkgConfig::LIBMODBUS SQLiteCpp
+  PRIVATE bridge_warnings)
 
 add_library(bridge_sim STATIC
   sim/simulator.cpp)
