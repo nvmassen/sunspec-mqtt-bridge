@@ -34,7 +34,10 @@ class MqttPublisher {
   MqttPublisher(MqttPublisher&&) = delete;
   MqttPublisher& operator=(MqttPublisher&&) = delete;
 
-  // Connects first if needed; throws mqtt::exception if that fails. True
+  // Connects, and says "online", unless connected; throws mqtt::exception
+  // if that fails.
+  void connect();
+  // Connects first if needed, like connect(). True
   // once the broker acknowledged the message, false if it didn't in time or
   // the connection dropped; the next call reconnects.
   bool publish(const std::string& payload);

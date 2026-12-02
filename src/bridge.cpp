@@ -113,8 +113,13 @@ void publish_loop(BoundedQueue<std::string>& in, Buffer& buffer, MqttPublisher& 
       // Until a batch comes back short (the buffer is empty, or the broker
       // didn't acknowledge), or shutdown starts: after an outage the backlog
       // can take minutes, and the file keeps it for the next run.
+      publisher.connect();  // so the status says "online" with nothing to send too
       std::size_t sent = forward(buffer, publisher, batch);
       while (sent != 0 && sent == batch && !in.closed()) {
+        // A backlog can take longer than the queue holds polls.
+        while (auto reading = in.pop_for(std::chrono::milliseconds(0))) {
+          buffer.push(*reading);
+        }
         sent = forward(buffer, publisher, batch);
       }
       if (sent == 0 && buffer.size() > 0) {

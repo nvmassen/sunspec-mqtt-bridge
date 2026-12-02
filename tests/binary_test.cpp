@@ -5,10 +5,12 @@
 #include <spawn.h>
 #include <sys/wait.h>
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "simulator.hpp"
@@ -21,6 +23,7 @@ namespace {
 pid_t start_bridge(std::vector<std::string> args) {
   args.insert(args.begin(), BRIDGE_PATH);
   std::vector<char*> argv;
+  argv.reserve(args.size() + 1);
   for (auto& a : args) {
     argv.push_back(a.data());
   }
@@ -32,11 +35,23 @@ pid_t start_bridge(std::vector<std::string> args) {
   return pid;
 }
 
-// The exit code, or -1 if it didn't exit normally.
-int exit_code(pid_t pid) {
+// The exit code, or -1 if it didn't exit normally within `timeout`; then it
+// is killed, so a broken shutdown fails the test instead of hanging it.
+int exit_code(pid_t pid, std::chrono::milliseconds timeout = 5s) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
   int status = 0;
-  ::waitpid(pid, &status, 0);
-  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  for (;;) {
+    const pid_t done = ::waitpid(pid, &status, WNOHANG);
+    if (done == pid) {
+      return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+    if ((done == -1 && errno != EINTR) || std::chrono::steady_clock::now() > deadline) {
+      ::kill(pid, SIGKILL);
+      ::waitpid(pid, nullptr, 0);
+      return -1;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
 }
 
 }  // namespace
@@ -50,14 +65,12 @@ TEST(BinaryTest, PublishesThenStopsCleanlyOnSigterm) {
       {"--host", "127.0.0.1", "--port", std::to_string(inverter.port()), "--max-power-w", "5000",
        "--mqtt", broker.uri(), "--poll", "1", "--batch-interval", "1", "--buffer", ":memory:"});
   const bool published = consumer.next(10s) != nullptr;
-  const auto stop_at = std::chrono::steady_clock::now();
   ::kill(bridge, SIGTERM);
+  // Within one Modbus or MQTT timeout, never a poll or batch interval.
   const int code = exit_code(bridge);  // before any ASSERT, so the child never outlives the test
 
   EXPECT_TRUE(published);
   EXPECT_EQ(code, 0);
-  // A stop waits for at most one Modbus or MQTT timeout, never for the poll or batch interval.
-  EXPECT_LT(std::chrono::steady_clock::now() - stop_at, 5s);
 }
 
 TEST(BinaryTest, RefusesBadSettingsAtStartup) {

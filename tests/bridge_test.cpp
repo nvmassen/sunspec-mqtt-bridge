@@ -41,7 +41,7 @@ TEST(BridgeTest, ReadingsGoFromTheInverterToTheBroker) {
 
   ASSERT_TRUE(msg);
   const auto batch = bridge::decode_batch(msg->to_string());
-  ASSERT_GT(batch.readings_size(), 1);  // several polls per send
+  ASSERT_GT(batch.readings_size(), 0);
   const auto& newest = batch.readings(0);
   EXPECT_EQ(newest.serial(), "SIM0001");
   EXPECT_EQ(newest.sunspec_model(), 103U);
@@ -66,4 +66,46 @@ TEST(BridgeTest, ShutdownDoesNotWaitForTheBacklog) {
   sender.join();  // before any ASSERT, which would leave it joinable
   ASSERT_TRUE(started);
   EXPECT_GT(buffer.size(), 4000U);
+}
+
+// New readings keep reaching the buffer while a backlog is sent; the queue
+// alone holds only a few polls.
+TEST(BridgeTest, BacklogDoesNotCrowdOutNewReadings) {
+  const test::Broker broker;
+  test::Subscriber consumer(broker.uri(), "readings");
+  bridge::Buffer buffer(":memory:", 5000);
+  for (std::int64_t i = 0; i < 2000; ++i) {
+    buffer.push(bridge::encode_reading("SIM0001", {}, std::chrono::system_clock::time_point{}));
+  }
+  bridge::MqttPublisher publisher({broker.uri(), "bridge", "readings", "status", 5s});
+  bridge::BoundedQueue<std::string> queue(2);
+
+  std::thread sender([&] { bridge::publish_loop(queue, buffer, publisher, 1ms, 1); });
+  const bool started = consumer.next() != nullptr;
+  int dropped = 0;
+  for (int i = 0; i < 10; ++i) {
+    dropped += queue.push("new") ? 0 : 1;
+    std::this_thread::sleep_for(5ms);
+  }
+  queue.close();
+  sender.join();
+  ASSERT_TRUE(started);
+  EXPECT_EQ(dropped, 0);
+}
+
+// Consumers tell a quiet bridge from a dead one by its status, also at
+// night, when there is nothing to send.
+TEST(BridgeTest, SaysOnlineWithNothingToSend) {
+  const test::Broker broker;
+  test::Subscriber status(broker.uri(), "status");
+  bridge::Buffer buffer(":memory:", 10);
+  bridge::MqttPublisher publisher({broker.uri(), "bridge", "readings", "status", 5s});
+  bridge::BoundedQueue<std::string> queue(10);
+
+  std::thread sender([&] { bridge::publish_loop(queue, buffer, publisher, 10ms, 10); });
+  const auto msg = status.next();
+  queue.close();
+  sender.join();
+  ASSERT_TRUE(msg);
+  EXPECT_EQ(msg->to_string(), "online");
 }

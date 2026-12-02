@@ -84,6 +84,9 @@ class Broker {
     std::vector<char*> argv{program.data(), flag.data(), port.data(), nullptr};
     posix_spawn_file_actions_t quiet{};
     posix_spawn_file_actions_init(&quiet);
+    // Both, not only stderr: a mosquitto left behind by a crashed test would
+    // otherwise hold ctest's output pipe open, and ctest would wait for it.
+    posix_spawn_file_actions_addopen(&quiet, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&quiet, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
     const int rc = posix_spawn(&pid_, MOSQUITTO_PATH, &quiet, nullptr, argv.data(), environ);
     posix_spawn_file_actions_destroy(&quiet);

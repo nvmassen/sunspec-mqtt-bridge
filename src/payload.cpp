@@ -2,8 +2,10 @@
 
 #include <zstd.h>
 
+#include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace bridge {
 namespace {
@@ -54,9 +56,13 @@ std::string encode_batch(const std::vector<Record>& records,
   sunspec_bridge::Batch batch;
   batch.set_sent_ms(unix_ms(sent_at));
   for (const auto& record : records) {
-    if (!batch.add_readings()->ParseFromString(record.payload)) {
-      throw std::runtime_error("encode_batch: record " + std::to_string(record.seq) +
-                               " is not a Reading");
+    sunspec_bridge::Reading reading;
+    if (reading.ParseFromString(record.payload)) {
+      *batch.add_readings() = std::move(reading);
+    } else {
+      // Retrying can't fix it (an older format, or a damaged file), and
+      // throwing would fail every batch it is in, so it is left out.
+      std::clog << "Buffer: record " << record.seq << " is not a Reading; dropped\n";
     }
   }
   const std::string plain = batch.SerializeAsString();

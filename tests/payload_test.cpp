@@ -64,8 +64,16 @@ TEST(PayloadTest, BatchOfAMinuteCompresses) {
   EXPECT_LT(encode_batch(records, at_ms(1764689110000)).size(), plain / 2);
 }
 
+// A damaged row must not fail every batch it is in: the bridge would stop
+// at each start, with the row still at the head of the buffer.
+TEST(PayloadTest, LeavesOutARecordThatIsNotAReading) {
+  const auto batch = decode_batch(encode_batch(
+      {{2, "\xff not a Reading"}, {1, encode_reading("7E1234", {}, at_ms(5))}}, at_ms(0)));
+  ASSERT_EQ(batch.readings_size(), 1);
+  EXPECT_EQ(batch.readings(0).time_ms(), 5);
+}
+
 TEST(PayloadTest, RejectsWhatIsNotABatch) {
-  EXPECT_THROW(encode_batch({{1, "\xff not a Reading"}}, at_ms(0)), std::runtime_error);
   EXPECT_THROW(decode_batch("not zstd"), std::runtime_error);
   const std::string batch = encode_batch({{1, encode_reading("7E1234", {}, at_ms(0))}}, at_ms(0));
   EXPECT_THROW(decode_batch(batch.substr(0, batch.size() - 1)), std::runtime_error);  // cut off

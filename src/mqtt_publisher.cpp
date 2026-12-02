@@ -33,7 +33,7 @@ MqttPublisher::~MqttPublisher() {
   }
 }
 
-bool MqttPublisher::publish(const std::string& payload) {
+void MqttPublisher::connect() {
   if (!client_.is_connected()) {
     const auto options = mqtt::connect_options_builder()
                              .connect_timeout(config_.timeout)
@@ -46,7 +46,10 @@ bool MqttPublisher::publish(const std::string& payload) {
     client_.connect(options)->wait();
     client_.publish(config_.status_topic, "online", kQos, kRetained)->wait_for(config_.timeout);
   }
+}
 
+bool MqttPublisher::publish(const std::string& payload) {
+  connect();
   try {
     return client_.publish(config_.topic, payload, kQos, !kRetained)->wait_for(config_.timeout);
   } catch (const mqtt::exception& e) {
