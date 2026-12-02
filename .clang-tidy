@@ -6,6 +6,8 @@
 #   misc-include-cleaner                        too noisy with system and libmodbus headers
 #   modernize-use-trailing-return-type          style preference
 #   readability-identifier-length               short names like `r` and `e` are clear in context
+# Options:
+#   cognitive complexity ignores macros: each GoogleTest EXPECT hides an if
 Checks: >
   -*,
   bugprone-*,
@@ -27,3 +29,5 @@ Checks: >
   -readability-identifier-length
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/(src|sim|tests)/.*'
+CheckOptions:
+  readability-function-cognitive-complexity.IgnoreMacros: true

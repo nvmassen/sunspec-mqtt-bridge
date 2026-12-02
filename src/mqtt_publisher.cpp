@@ -61,4 +61,12 @@ std::vector<std::int64_t> MqttPublisher::publish(const std::vector<Record>& reco
   return acknowledged;
 }
 
+std::size_t forward(Buffer& buffer, MqttPublisher& publisher, std::size_t batch) {
+  const auto acknowledged = publisher.publish(buffer.newest(batch));
+  for (const auto seq : acknowledged) {
+    buffer.remove(seq);
+  }
+  return acknowledged.size();
+}
+
 }  // namespace bridge

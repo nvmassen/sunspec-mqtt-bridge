@@ -6,6 +6,7 @@
 #include <mqtt/async_client.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -45,5 +46,10 @@ class MqttPublisher {
   MqttConfig config_;
   mqtt::async_client client_;
 };
+
+// Publishes up to `batch` buffered records, newest first, and removes the
+// ones the broker acknowledged; the rest wait for the next call. Returns how
+// many were removed. Throws like MqttPublisher::publish().
+std::size_t forward(Buffer& buffer, MqttPublisher& publisher, std::size_t batch);
 
 }  // namespace bridge

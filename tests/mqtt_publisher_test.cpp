@@ -15,6 +15,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -24,6 +25,7 @@
 extern char** environ;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 using namespace std::chrono_literals;
+using bridge::Buffer;
 using bridge::MqttConfig;
 using bridge::MqttPublisher;
 
@@ -62,10 +64,19 @@ bool accepts_connections(std::uint16_t port) {
   return ok;
 }
 
-// A mosquitto process for one test; the destructor stops it and reaps it.
+// A mosquitto process for one test, on a port that stays the same across
+// stop() and start(), as a restarted broker's would. Without persistence, so
+// a restart also forgets retained messages and subscriptions.
 class Broker {
  public:
-  Broker() : port_(free_port()) {
+  Broker() : port_(free_port()) { start(); }
+  ~Broker() { stop(); }
+  Broker(const Broker&) = delete;
+  Broker& operator=(const Broker&) = delete;
+  Broker(Broker&&) = delete;
+  Broker& operator=(Broker&&) = delete;
+
+  void start() {
     std::string port = std::to_string(port_);
     std::string program = MOSQUITTO_PATH;
     std::string flag = "-p";
@@ -82,14 +93,13 @@ class Broker {
       std::this_thread::sleep_for(10ms);
     }
   }
-  ~Broker() {
-    ::kill(pid_, SIGTERM);
-    ::waitpid(pid_, nullptr, 0);
+  void stop() {
+    if (pid_ != 0) {
+      ::kill(pid_, SIGTERM);
+      ::waitpid(pid_, nullptr, 0);
+      pid_ = 0;
+    }
   }
-  Broker(const Broker&) = delete;
-  Broker& operator=(const Broker&) = delete;
-  Broker(Broker&&) = delete;
-  Broker& operator=(Broker&&) = delete;
 
   [[nodiscard]] std::string uri() const { return "tcp://127.0.0.1:" + std::to_string(port_); }
 
@@ -117,7 +127,9 @@ class Subscriber {
   Subscriber& operator=(Subscriber&&) = delete;
 
   // Null if nothing arrives in time.
-  mqtt::const_message_ptr next() { return client_.try_consume_message_for(5s); }
+  mqtt::const_message_ptr next(std::chrono::milliseconds timeout = 5s) {
+    return client_.try_consume_message_for(timeout);
+  }
 
  private:
   mqtt::async_client client_;
@@ -126,6 +138,29 @@ class Subscriber {
 std::string retained_status(const std::string& uri) {
   const auto msg = Subscriber(uri, "status").next();
   return msg ? msg->to_string() : "";
+}
+
+// Payloads of the next `n` messages, fewer if the rest doesn't arrive in time.
+std::vector<std::string> receive(Subscriber& subscriber, std::size_t n) {
+  std::vector<std::string> payloads;
+  for (; n > 0; --n) {
+    const auto msg = subscriber.next();
+    if (!msg) {
+      break;
+    }
+    payloads.push_back(msg->to_string());
+  }
+  return payloads;
+}
+
+// While the broker is down, forward() throws or forwards nothing, depending
+// on whether Paho has noticed the dropped connection yet.
+std::size_t forward_while_down(Buffer& buffer, MqttPublisher& publisher) {
+  try {
+    return forward(buffer, publisher, 10);
+  } catch (const mqtt::exception&) {
+    return 0;
+  }
 }
 
 }  // namespace
@@ -158,4 +193,65 @@ TEST(MqttPublisherTest, RetainedStatusFollowsTheBridge) {
 TEST(MqttPublisherTest, ThrowsWhileTheBrokerIsDown) {
   MqttPublisher publisher(config("tcp://127.0.0.1:" + std::to_string(free_port())));
   EXPECT_THROW(publisher.publish({{1, "a"}}), mqtt::exception);
+}
+
+// The brief's integration test: readings taken while the broker is down wait
+// in the buffer, and reach the consumer once it is back, newest first.
+TEST(BrokerOutageTest, ReadingsWaitInTheBufferAndArriveWhenTheBrokerIsBack) {
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("outage_test_" + std::to_string(::getpid()) + ".db");
+  std::filesystem::remove(path);
+  Buffer buffer(path.string(), 100);
+  Broker broker;
+  MqttPublisher publisher(config(broker.uri()));
+  buffer.push("before");
+  EXPECT_EQ(forward(buffer, publisher, 10), 1U);
+
+  broker.stop();
+  for (const char* reading : {"1", "2", "3"}) {
+    buffer.push(reading);
+    EXPECT_EQ(forward_while_down(buffer, publisher), 0U);
+  }
+  EXPECT_EQ(buffer.size(), 3U);
+
+  broker.start();
+  Subscriber readings(broker.uri(), "readings");
+  EXPECT_EQ(forward(buffer, publisher, 2), 2U);
+  EXPECT_EQ(forward(buffer, publisher, 2), 1U);
+  EXPECT_EQ(buffer.size(), 0U);
+  EXPECT_EQ(receive(readings, 3), (std::vector<std::string>{"3", "2", "1"}));
+  // The restarted broker forgot everything; the reconnect said "online" again.
+  EXPECT_EQ(retained_status(broker.uri()), "online");
+  std::filesystem::remove(path);
+}
+
+// A long outage at volume: the buffer overflows, keeps the newest readings,
+// and drains them all in batches, each exactly once and newest first.
+TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
+  constexpr int kReadings = 5000;
+  constexpr std::size_t kKept = 1000;
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("long_outage_test_" + std::to_string(::getpid()) + ".db");
+  std::filesystem::remove(path);
+  Buffer buffer(path.string(), kKept);
+  for (int i = 1; i <= kReadings; ++i) {
+    buffer.push(std::to_string(i));
+  }
+  EXPECT_EQ(buffer.dropped(), kReadings - kKept);
+
+  const Broker broker;
+  Subscriber readings(broker.uri(), "readings");
+  MqttPublisher publisher(config(broker.uri()));
+  // Bounded, so a forward() that stops removing fails instead of hanging.
+  for (std::size_t batch = 0; batch < kKept / 100; ++batch) {
+    EXPECT_EQ(forward(buffer, publisher, 100), 100U);
+  }
+  EXPECT_EQ(buffer.size(), 0U);
+  std::vector<std::string> newest;
+  for (int i = kReadings; i > kReadings - static_cast<int>(kKept); --i) {
+    newest.push_back(std::to_string(i));
+  }
+  EXPECT_EQ(receive(readings, kKept), newest);
+  EXPECT_FALSE(readings.next(100ms)) << "a reading arrived twice or was not dropped";
+  std::filesystem::remove(path);
 }
