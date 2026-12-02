@@ -25,9 +25,10 @@ flowchart LR
 
 ## Build
 
-Needs CMake, pkg-config, libmodbus, SQLite, protobuf and zstd, plus mosquitto for the tests
-(`apt install libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler libzstd-dev mosquitto`
-or `brew install libmodbus protobuf zstd mosquitto`; macOS ships SQLite).
+Needs CMake, pkg-config, libmodbus, SQLite, protobuf, zstd and OpenSSL, plus mosquitto for the tests
+(`apt install libmodbus-dev libsqlite3-dev libprotobuf-dev protobuf-compiler libzstd-dev libssl-dev mosquitto`
+or `brew install libmodbus protobuf zstd openssl@3 mosquitto`; macOS ships SQLite). On macOS, point
+CMake at OpenSSL 3 with `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)` on the first `cmake --preset`.
 
 ```bash
 cmake --preset default && cmake --build --preset default && ctest --preset default
@@ -49,7 +50,9 @@ build/default/sunspec-mqtt-bridge --host 192.168.1.50 --max-power-w 5000 --mqtt 
 
 This reads the inverter every 5 s, buffers in `bridge.db`, and every 60 s sends what is
 buffered to `sunspec/readings`. Ctrl-C or SIGTERM stops it; unsent readings stay in the file and
-go out on the next run. A batch is zstd-compressed protobuf ([proto/reading.proto](proto/reading.proto));
+go out on the next run. For a broker over TLS, use `--mqtt ssl://broker.example:8883`; the
+broker's certificate must be for that host and signed by a system CA or the one in `--ca-file`.
+A batch is zstd-compressed protobuf ([proto/reading.proto](proto/reading.proto));
 to read one:
 
 ```bash

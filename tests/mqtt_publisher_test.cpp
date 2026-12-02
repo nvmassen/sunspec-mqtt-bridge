@@ -190,3 +190,30 @@ TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
   EXPECT_EQ(received_times(readings, kKept / kBatch), newest);
   EXPECT_FALSE(readings.next(100ms)) << "a batch arrived twice";
 }
+
+// A broker whose certificate our test CA signed, for that host.
+TEST(MqttTlsTest, PublishesOverTls) {
+  const Broker broker(Broker::Transport::Tls);
+  auto tls = config(broker.uri());
+  tls.ca_file = TLS_DIR "/ca.pem";
+  MqttPublisher publisher(tls);
+  EXPECT_TRUE(publisher.publish("over TLS"));
+}
+
+// What TLS is for: a server that can't prove it is the broker gets nothing.
+TEST(MqttTlsTest, RefusesABrokerItCannotVerify) {
+  const Broker broker(Broker::Transport::Tls);
+  auto tls = config(broker.uri(), 1s);
+  tls.ca_file = TLS_DIR "/other-ca.pem";
+  MqttPublisher publisher(tls);
+  EXPECT_THROW(publisher.publish("must not leave"), mqtt::exception);
+}
+
+// A trusted CA isn't enough: the certificate must be for the host connected to.
+TEST(MqttTlsTest, RefusesACertificateForAnotherHost) {
+  const Broker broker(Broker::Transport::TlsForOtherHost);
+  auto tls = config(broker.uri(), 1s);
+  tls.ca_file = TLS_DIR "/ca.pem";
+  MqttPublisher publisher(tls);
+  EXPECT_THROW(publisher.publish("must not leave"), mqtt::exception);
+}

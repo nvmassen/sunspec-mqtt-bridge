@@ -13,6 +13,7 @@ The choices behind the bridge, and what each one costs.
 | Buffer drains newest first, and when full drops the oldest (and counts the drops) | After an outage the current state arrives first, and a long outage can't fill the disk. Consumers order by read time. |
 | SQLite's default durability (no WAL with `synchronous=NORMAL`) | NORMAL can lose the last commits on a power cut, which breaks at-least-once; a sync every few seconds is cheap. |
 | Paho without persistence or offline queue | SQLite is the one store, so a reading can't wait in two places and go out twice. |
+| TLS through Paho and OpenSSL, checking both the CA and the host name | Either check alone lets another server pose as the broker. Each has a test that fails without it ([tests/data/tls](../tests/data/tls/make.sh) holds throwaway test certificates). |
 | Retained `online`/`offline` status, with `offline` as the will | Consumers can tell a quiet bridge from a dead one; the broker sends the will if the bridge dies without a clean disconnect. |
 | Publisher tests run a real mosquitto; TSan suppressions only for Paho C ([tests/tsan.supp](../tests/tsan.supp)) | A fake broker can't show what a real one retains, or which QoS it delivers. The suppressed races are inside Paho C's own threads; our code is never suppressed. |
 | Refuse frozen or impossible readings | Untrustworthy data is never published as current. Refused readings and Modbus errors go to the log; the retained status topic covers only the bridge's own online/offline. |

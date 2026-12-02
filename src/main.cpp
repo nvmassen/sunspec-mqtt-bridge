@@ -57,7 +57,10 @@ int run(int argc, const char* const* argv) {
       ->check(CLI::Range(1.0, 1e6));
   app.add_option("--voltage", voltage, "Phase-to-neutral limits MIN MAX, V; unchecked if absent")
       ->expected(2);
-  app.add_option("--mqtt", mqtt.uri, "Broker URI")->capture_default_str();
+  app.add_option("--mqtt", mqtt.uri, "Broker URI, tcp:// or ssl://")->capture_default_str();
+  app.add_option("--ca-file", mqtt.ca_file,
+                 "CA certificates for an ssl:// broker; default: the system's")
+      ->check(CLI::ExistingFile);
   app.add_option("--client-id", mqtt.client_id, "MQTT client id")->capture_default_str();
   app.add_option("--topic", mqtt.topic, "Topic for reading batches")->capture_default_str();
   app.add_option("--status-topic", mqtt.status_topic,

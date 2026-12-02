@@ -14,6 +14,8 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -70,8 +72,30 @@ inline bool accepts_connections(std::uint16_t port) {
 // a restart also forgets retained messages and subscriptions.
 class Broker {
  public:
-  Broker() : port_(free_port()) { start(); }
-  ~Broker() { stop(); }
+  // TlsForOtherHost: a certificate from the right CA, issued for another host.
+  enum class Transport : std::uint8_t { Tcp, Tls, TlsForOtherHost };
+
+  explicit Broker(Transport transport = Transport::Tcp) : port_(free_port()) {
+    if (transport != Transport::Tcp) {
+      const std::string cert = transport == Transport::Tls ? "server" : "other-host";
+      // mosquitto takes TLS settings only from a file. Anonymous clients
+      // must be allowed explicitly once a listener is configured.
+      config_ =
+          std::filesystem::temp_directory_path() / ("broker_" + std::to_string(port_) + ".conf");
+      std::ofstream(config_) << "listener " << port_ << " 127.0.0.1\n"
+                             << "allow_anonymous true\n"
+                             << "cafile " TLS_DIR "/ca.pem\n"
+                             << "certfile " TLS_DIR "/" << cert << ".pem\n"
+                             << "keyfile " TLS_DIR "/" << cert << ".key\n";
+    }
+    start();
+  }
+  ~Broker() {
+    stop();
+    if (!config_.empty()) {
+      std::filesystem::remove(config_);
+    }
+  }
   Broker(const Broker&) = delete;
   Broker& operator=(const Broker&) = delete;
   Broker(Broker&&) = delete;
@@ -80,8 +104,9 @@ class Broker {
   void start() {
     std::string port = std::to_string(port_);
     std::string program = MOSQUITTO_PATH;
-    std::string flag = "-p";
-    std::vector<char*> argv{program.data(), flag.data(), port.data(), nullptr};
+    std::string flag = config_.empty() ? "-p" : "-c";
+    std::string value = config_.empty() ? port : config_.string();
+    std::vector<char*> argv{program.data(), flag.data(), value.data(), nullptr};
     posix_spawn_file_actions_t quiet{};
     posix_spawn_file_actions_init(&quiet);
     // Both, not only stderr: a mosquitto left behind by a crashed test would
@@ -115,10 +140,14 @@ class Broker {
     }
   }
 
-  [[nodiscard]] std::string uri() const { return "tcp://127.0.0.1:" + std::to_string(port_); }
+  [[nodiscard]] std::string uri() const {
+    return (config_.empty() ? "tcp://" : "ssl://") + std::string("127.0.0.1:") +
+           std::to_string(port_);
+  }
 
  private:
   std::uint16_t port_;
+  std::filesystem::path config_;  // empty: plain TCP, on the command line
   pid_t pid_{};
 };
 

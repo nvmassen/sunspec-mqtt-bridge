@@ -19,6 +19,9 @@ struct MqttConfig {
   std::string topic;
   std::string status_topic;
   std::chrono::milliseconds timeout{5000};
+  // CA certificates that may sign an ssl:// broker's certificate; empty
+  // means the system's. Ignored for tcp://.
+  std::string ca_file{};
 };
 
 // Not thread-safe: owned by the publisher thread, like the Buffer. Registers
