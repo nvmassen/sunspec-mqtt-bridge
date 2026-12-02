@@ -21,8 +21,11 @@ class Simulator {
   ~Simulator();
   Simulator(const Simulator&) = delete;
   Simulator& operator=(const Simulator&) = delete;
+  // run() holds `this`, so the object must stay where it is.
+  Simulator(Simulator&&) = delete;
+  Simulator& operator=(Simulator&&) = delete;
 
-  std::uint16_t port() const noexcept { return port_; }
+  [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
   // Holds back every reply, to simulate a slow or hanging device.
   void set_response_delay(std::chrono::milliseconds delay) { delay_ms_ = delay.count(); }
 
@@ -40,7 +43,9 @@ class Simulator {
     ~Listener();
     Listener(const Listener&) = delete;
     Listener& operator=(const Listener&) = delete;
-    int fd() const noexcept { return fd_; }
+    Listener(Listener&&) = delete;
+    Listener& operator=(Listener&&) = delete;
+    [[nodiscard]] int fd() const noexcept { return fd_; }
 
    private:
     int fd_;

@@ -25,7 +25,7 @@ class ExceptionResponse : public ModbusError {
  public:
   explicit ExceptionResponse(int code)
       : ModbusError("modbus exception " + std::to_string(code)), code_(code) {}
-  int code() const noexcept { return code_; }
+  [[nodiscard]] int code() const noexcept { return code_; }
 
  private:
   int code_;
@@ -39,7 +39,7 @@ class ModbusClient {
 
   // Connects on first use and after any failure.
   std::vector<std::uint16_t> read_holding_registers(int address, int count);
-  bool connected() const;
+  [[nodiscard]] bool connected() const;
 
  private:
   struct Free {

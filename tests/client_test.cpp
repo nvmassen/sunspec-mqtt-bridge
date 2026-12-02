@@ -1,15 +1,15 @@
 // The Modbus client against the simulator, over real TCP on localhost.
 
-#include "modbus_client.hpp"
-#include "simulator.hpp"
-#include "sunspec.hpp"
-
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <csignal>
 #include <optional>
 #include <thread>
+
+#include "modbus_client.hpp"
+#include "simulator.hpp"
+#include "sunspec.hpp"
 
 using namespace std::chrono_literals;
 namespace ss = bridge::sunspec;
@@ -22,11 +22,11 @@ class ModbusClientTest : public testing::Test {
  protected:
   // Writing to a connection the peer has closed raises SIGPIPE, which would
   // end the test process. The bridge ignores it the same way.
-  static void SetUpTestSuite() { std::signal(SIGPIPE, SIG_IGN); }
+  static void SetUpTestSuite() { ASSERT_NE(std::signal(SIGPIPE, SIG_IGN), SIG_ERR); }
 };
 
 ModbusClient client_for(std::uint16_t port, std::chrono::milliseconds timeout = 1s) {
-  return ModbusClient("127.0.0.1", port, 1, timeout);
+  return {"127.0.0.1", port, 1, timeout};
 }
 
 bool reads_marker(ModbusClient& client) {

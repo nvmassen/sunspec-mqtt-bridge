@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
 #include <stdexcept>
 #include <string>
@@ -40,6 +41,8 @@ int listen_on(modbus_t* ctx) {
 std::uint16_t bound_port(int fd) {
   sockaddr_in addr{};
   socklen_t len = sizeof addr;
+  // The POSIX socket API takes every address type as a generic sockaddr*.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == -1) {
     fail("getsockname");
   }
@@ -51,9 +54,11 @@ std::uint16_t s16(int value) { return static_cast<std::uint16_t>(value); }
 // SunSpec addresses as in README.md: marker, common model 1, inverter model 103.
 void load_image(modbus_mapping_t& m) {
   auto at = [&m](int address) -> std::uint16_t& {
+    // libmodbus exposes the registers as a C array.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     return m.tab_registers[address - kFirstAddress];
   };
-  auto put_string = [&at](int address, const std::string& s) {
+  const auto put_string = [&at](int address, const std::string& s) {
     for (std::size_t i = 0; i < s.size(); ++i) {
       const unsigned byte = static_cast<unsigned char>(s[i]);
       auto& reg = at(address + static_cast<int>(i / 2));
@@ -81,10 +86,10 @@ void load_image(modbus_mapping_t& m) {
   at(40085) = 5001;  // Hz
   at(40086) = s16(-2);
   at(40094) = 50000;  // WH, low word
-  at(40098) = 3805;  // DCV
+  at(40098) = 3805;   // DCV
   at(40099) = s16(-1);
   at(40100) = 2950;  // DCW
-  at(40103) = 452;  // TmpSnk
+  at(40103) = 452;   // TmpSnk
   at(40106) = s16(-1);
   at(40107) = 4;  // MPPT
 
@@ -134,17 +139,17 @@ void Simulator::run() {
 }
 
 void Simulator::serve() {
-  std::uint8_t query[MODBUS_TCP_MAX_ADU_LENGTH];
+  std::array<std::uint8_t, MODBUS_TCP_MAX_ADU_LENGTH> query{};
   while (!stop_) {
     if (!readable(modbus_get_socket(ctx_.get()))) {
       continue;
     }
-    const int length = modbus_receive(ctx_.get(), query);
+    const int length = modbus_receive(ctx_.get(), query.data());
     if (length == -1) {
       return;  // the client closed the connection
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms_.load()));
-    if (length > 0 && modbus_reply(ctx_.get(), query, length, registers_.get()) == -1) {
+    if (length > 0 && modbus_reply(ctx_.get(), query.data(), length, registers_.get()) == -1) {
       return;
     }
   }

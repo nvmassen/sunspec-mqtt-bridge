@@ -1,0 +1,29 @@
+# Disabled checks, and why:
+#   bugprone-easily-swappable-parameters       flags every (int, int) parameter pair
+#   cppcoreguidelines/readability magic numbers register addresses and units are the domain
+#   pro-bounds-avoid-unchecked-container-access each decoder checks the block size once up front
+#   performance-enum-size                       OperatingState mirrors a 16-bit register
+#   misc-include-cleaner                        too noisy with system and libmodbus headers
+#   modernize-use-trailing-return-type          style preference
+#   readability-identifier-length               short names like `r` and `e` are clear in context
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  cppcoreguidelines-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  misc-*,
+  -misc-include-cleaner,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  -performance-enum-size,
+  readability-*,
+  -readability-magic-numbers,
+  -readability-identifier-length
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/(src|sim|tests)/.*'

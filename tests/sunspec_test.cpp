@@ -1,11 +1,11 @@
 #include "sunspec.hpp"
 
 #include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <fstream>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -40,7 +40,7 @@ class Block {
   void set_string(const std::string& point, const std::string& s) {
     for (std::size_t i = 0; i < s.size(); ++i) {
       const unsigned byte = static_cast<unsigned char>(s[i]);
-      auto& reg = regs_.at(at_.at(point) + i / 2);
+      auto& reg = regs_.at(at_.at(point) + (i / 2));
       reg = static_cast<std::uint16_t>(i % 2 == 0 ? (byte << 8U) : (reg | byte));
     }
   }
@@ -109,9 +109,7 @@ TEST(SunSpecScale, OutOfRangeScaleFactorIsRejected) {
   EXPECT_TRUE(ss::scale_uint16(1, 10).has_value());
 }
 
-TEST(SunSpecScale, Acc32IsHighWordFirst) {
-  EXPECT_EQ(ss::scale_acc32(0x0001, 0x0000, 0), 65536.0);
-}
+TEST(SunSpecScale, Acc32IsHighWordFirst) { EXPECT_EQ(ss::scale_acc32(0x0001, 0x0000, 0), 65536.0); }
 
 TEST(SunSpecInverter, DecodesEveryPointAtItsSpecOffset) {
   auto b = inverter_block();
