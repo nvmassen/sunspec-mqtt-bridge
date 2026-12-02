@@ -43,14 +43,32 @@ set(SQLITECPP_INSTALL OFF CACHE INTERNAL "")
 set(SQLITE_OMIT_LOAD_EXTENSION ON CACHE INTERNAL "")
 FetchContent_MakeAvailable(SQLiteCpp)
 
+# Git, not a tarball: Paho C comes in as a submodule, which tarballs leave
+# out. The commit is tag v1.6.0, and it pins the submodule to Paho C v1.3.16.
+# SYSTEM: our warning flags are for our code, not for their headers.
+FetchContent_Declare(PahoMqttCpp
+  GIT_REPOSITORY https://github.com/eclipse-paho/paho.mqtt.cpp.git
+  GIT_TAG c0b43a49d7b7e7b5e7009658ca22f19ac1112c83
+  GIT_SUBMODULES externals/paho.mqtt.c
+  SYSTEM)
+# Static, without TLS: the broker is on the local network.
+foreach(option PAHO_WITH_MQTT_C PAHO_BUILD_STATIC)
+  set(${option} ON CACHE INTERNAL "")
+endforeach()
+foreach(option PAHO_BUILD_SHARED PAHO_WITH_SSL)
+  set(${option} OFF CACHE INTERNAL "")
+endforeach()
+FetchContent_MakeAvailable(PahoMqttCpp)
+
 add_library(bridge_core STATIC
   src/buffer.cpp
   src/guard_rails.cpp
   src/modbus_client.cpp
+  src/mqtt_publisher.cpp
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
 target_link_libraries(bridge_core
-  PUBLIC PkgConfig::LIBMODBUS SQLiteCpp
+  PUBLIC PkgConfig::LIBMODBUS SQLiteCpp PahoMqttCpp::paho-mqttpp3-static
   PRIVATE bridge_warnings)
 
 add_library(bridge_sim STATIC

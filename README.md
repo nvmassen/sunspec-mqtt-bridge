@@ -25,8 +25,9 @@ flowchart LR
 
 ## Build
 
-Needs CMake, pkg-config, libmodbus and SQLite (`apt install libmodbus-dev libsqlite3-dev` or
-`brew install libmodbus`; macOS ships SQLite).
+Needs CMake, pkg-config, libmodbus and SQLite, plus mosquitto for the tests
+(`apt install libmodbus-dev libsqlite3-dev mosquitto` or `brew install libmodbus mosquitto`;
+macOS ships SQLite).
 
 ```bash
 cmake --preset default && cmake --build --preset default && ctest --preset default
@@ -49,6 +50,11 @@ tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
 | Bounded buffer drops the oldest when full, and counts the drops | A long outage can't fill the disk, and the current state survives it. |
 | SQLite's default durability (no WAL with `synchronous=NORMAL`) | NORMAL can lose the last commits on a power cut, which breaks at-least-once; a sync every few seconds is cheap. |
 | SQLiteCpp over the SQLite C API | What a larger C++ project would use: RAII, transactions and exceptions come with the library, so our own code stays domain logic. |
+| Paho MQTT C++ | The Eclipse reference client, used in larger C++ projects. libmosquitto is the lighter choice for a single small binary. |
+| Paho without persistence or offline queue | SQLite is the one store, so a reading can't wait in two places and go out twice. |
+| Retained `online`/`offline` status, with `offline` as the will | Consumers can tell a quiet bridge from a dead one; the broker sends the will if the bridge dies without a clean disconnect. |
+| Publisher tests run a real mosquitto | A fake broker can't show what the real one retains, or which QoS it delivers. |
+| TSan suppressions for Paho C ([tests/tsan.supp](tests/tsan.supp)) | Races inside Paho C's own threads; each entry names the report. Our code is never suppressed. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
 | Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
 | An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |
