@@ -37,9 +37,7 @@ Presets `asan` (AddressSanitizer + UBSan) and `tsan` (ThreadSanitizer) build the
 tests with runtime checks. Tests run 8 at a time; each publisher test starts its own broker on a
 free port. Static analysis, our files only: `run-clang-tidy -p build/default "$PWD/(src|sim|tests)/"`.
 
-TSan matches the suppressions in [tests/tsan.supp](tests/tsan.supp) by function name, so it needs
-a symbolizer. GCC's TSan has one built in; with Clang on Linux, install `llvm` and put
-`llvm-symbolizer` on `PATH`, or every Paho race is reported.
+TSan needs `llvm-symbolizer` on `PATH` to match [tests/tsan.supp](tests/tsan.supp); GCC builds one in.
 
 ## Usage
 
@@ -62,25 +60,18 @@ mosquitto_sub -t sunspec/readings -C 1 -N | zstd -dc | protoc -I proto --decode=
 
 | Choice | Why |
 |---|---|
-| Use a maintained library wherever one exists | Our code is only the domain logic: SunSpec, buffering, guard rails. |
+| Maintained libraries: libmodbus, SQLiteCpp, Paho MQTT C++, CLI11 | Our code is only the domain logic: SunSpec, buffering, guard rails. SQLiteCpp and Paho are what a larger C++ project would use; libmosquitto is the lighter choice for a single small binary. |
 | libmodbus for client and simulator | Replaced the hand-written socket layer and Modbus client the agent first proposed. |
 | One RAII wrapper per C handle (libmodbus) | The destructor closes it on every path; return codes become exceptions. |
 | Drop the Modbus connection after any error except an exception reply | A late reply would otherwise arrive in place of the answer to the next request. |
-| Protobuf readings, sent in zstd-compressed batches ([proto/reading.proto](proto/reading.proto)) | Size on a metered link: one reading is too short to compress, a batch of them is mostly repetition. Every reading carries serial and read time, every batch its send time. Consumers dedupe on (serial, time_ms). |
-| A batch is acknowledged, and deleted, as a whole | One PUBACK per batch; if it doesn't come, the whole batch is sent again and consumers drop the duplicates. |
-| Protobuf and zstd from the system, not FetchContent | Building protobuf also builds Abseil, which takes minutes for every build preset. |
-| Buffer drains newest-first (LIFO) | After an outage the current state arrives first; consumers order by read timestamp. |
-| Delete from buffer after PUBACK | At-least-once: consumers drop duplicates by device serial and read timestamp, both in every payload. Not by `seq` alone: if the buffer file is lost, `seq` starts over. |
-| Bounded buffer drops the oldest when full, and counts the drops | A long outage can't fill the disk, and the current state survives it. |
+| Protobuf readings in zstd-compressed batches ([proto/reading.proto](proto/reading.proto)), both libraries from the system | Size on a metered link: one reading is too short to compress, a batch of them is mostly repetition. Not FetchContent: building protobuf also builds Abseil, which takes minutes for every build preset. |
+| At least once: a batch leaves the buffer only after its PUBACK, and is otherwise sent again whole | Consumers drop duplicates on (serial, time_ms), both in every reading. Not on `seq`: if the buffer file is lost, `seq` starts over. |
+| Buffer drains newest first, and when full drops the oldest (and counts the drops) | After an outage the current state arrives first, and a long outage can't fill the disk. Consumers order by read time. |
 | SQLite's default durability (no WAL with `synchronous=NORMAL`) | NORMAL can lose the last commits on a power cut, which breaks at-least-once; a sync every few seconds is cheap. |
-| SQLiteCpp over the SQLite C API | What a larger C++ project would use: RAII, transactions and exceptions come with the library, so our own code stays domain logic. |
-| Paho MQTT C++ | The Eclipse reference client, used in larger C++ projects. libmosquitto is the lighter choice for a single small binary. |
 | Paho without persistence or offline queue | SQLite is the one store, so a reading can't wait in two places and go out twice. |
 | Retained `online`/`offline` status, with `offline` as the will | Consumers can tell a quiet bridge from a dead one; the broker sends the will if the bridge dies without a clean disconnect. |
-| Publisher tests run a real mosquitto | A fake broker can't show what the real one retains, or which QoS it delivers. |
-| TSan suppressions for Paho C ([tests/tsan.supp](tests/tsan.supp)) | Races inside Paho C's own threads; each entry names the report. Our code is never suppressed. |
-| Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
-| Refuse frozen or impossible readings | Untrustworthy data is never published as current. Refused readings and Modbus errors go to the log; the status topic covers only the bridge. |
+| Publisher tests run a real mosquitto; TSan suppressions only for Paho C ([tests/tsan.supp](tests/tsan.supp)) | A fake broker can't show what a real one retains, or which QoS it delivers. The suppressed races are inside Paho C's own threads; our code is never suppressed. |
+| Refuse frozen or impossible readings | Untrustworthy data is never published as current. Refused readings and Modbus errors go to the log; the retained status topic covers only the bridge's own online/offline. |
 | An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |
 | Energy may only rise, and no faster than the inverter's max power | One corrupt read can't become the reference. An acc32 rollover, a `WH_SF` change or a swapped inverter also fails this, on purpose: refusing is safer than guessing. It doesn't recover on its own; a restart takes the next reading as the new reference. |
 
