@@ -13,6 +13,7 @@ include(GoogleTest)
 
 add_executable(unit_tests
   client_test.cpp
+  guard_rails_test.cpp
   sunspec_test.cpp)
 target_link_libraries(unit_tests PRIVATE
   bridge_sim bridge_warnings GTest::gtest_main nlohmann_json::nlohmann_json)

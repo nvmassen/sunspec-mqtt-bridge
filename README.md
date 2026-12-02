@@ -47,10 +47,13 @@ tests with runtime checks. Static analysis: `run-clang-tidy -p build/default`.
 | Delete from buffer after PUBACK | At-least-once; consumers drop duplicates by `seq`. |
 | Exceptions vs `std::optional` | A malformed block throws; a point the device doesn't implement is `nullopt`. |
 | Refuse frozen or impossible readings | Untrustworthy data is never published as current; the retained status topic explains the gap. |
+| An identical register block is frozen after 15 min while producing, or after 24 h in any state | Catches a Modbus stack that hangs while the inverter says it's sleeping. Trade-offs: an inverter that really sleeps for days (snow, maintenance) shows as frozen, and a hang that starts at night is caught only up to a day later. |
+| Energy may only rise, and no faster than the inverter's max power | One corrupt read can't become the reference. An acc32 rollover or a `WH_SF` change also fails this, on purpose: refusing is safer than guessing. |
 
 ## SunSpec registers
 
-SolarEdge: port 1502, unit id 1. Addresses are 0-based.
+SolarEdge: port 1502, unit id 1. Addresses are 0-based. It serves one Modbus TCP client at a
+time, so a second poller on the same inverter causes read failures.
 
 | Address | Content |
 |---|---|
@@ -63,3 +66,4 @@ SolarEdge: port 1502, unit id 1. Addresses are 0-based.
 Sources: [SunSpec models](https://github.com/sunspec/models),
 [pysunspec2](https://github.com/sunspec/pysunspec2/blob/master/sunspec2/mb.py),
 [SolarEdge technical note](https://knowledge-center.solaredge.com/sites/kc/files/sunspec-implementation-technical-note.pdf).
+Grid limits: [Synergrid C10/11 ed. 2.3](https://www.synergrid.be/images/downloads/Technical_prescription_C10-11_ed2-3_20241017_tekst_EN.pdf), Annex C.1 Table 8.

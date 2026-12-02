@@ -29,6 +29,7 @@ pkg_check_modules(LIBMODBUS REQUIRED IMPORTED_TARGET libmodbus)
 find_package(Threads REQUIRED)
 
 add_library(bridge_core STATIC
+  src/guard_rails.cpp
   src/modbus_client.cpp
   src/sunspec.cpp)
 target_include_directories(bridge_core PUBLIC src)
