@@ -4,9 +4,11 @@
 #include "bridge.hpp"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -59,6 +61,25 @@ TEST(BridgeTest, BacklogDoesNotCrowdOutNewReadings) {
   sender.join();
   ASSERT_TRUE(started);
   EXPECT_EQ(dropped, 0);
+}
+
+// Readings in memory are lost on a crash, but not on a clean stop: the next
+// run sends them. The broker is never reached, so they can only be buffered.
+TEST(BridgeTest, StopWritesMemoryToTheFile) {
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("bridge_stop_test_" + std::to_string(::getpid()) + ".db");
+  std::filesystem::remove(path);
+  {
+    bridge::Buffer buffer(path.string(), 10, 10);
+    bridge::MqttPublisher publisher({"tcp://127.0.0.1:1", "bridge", "readings", "status", 1s});
+    bridge::BoundedQueue<std::string> queue(10);
+    queue.push("1");
+    queue.push("2");
+    queue.close();
+    bridge::publish_loop(queue, buffer, publisher, 1h, 10);
+  }
+  EXPECT_EQ(bridge::Buffer(path.string(), 10).size(), 2U);
+  std::filesystem::remove(path);
 }
 
 // Consumers tell a quiet bridge from a dead one by its status, also at

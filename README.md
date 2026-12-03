@@ -1,7 +1,7 @@
 # sunspec-mqtt-bridge
 
 Reads a SunSpec inverter (e.g. SolarEdge) over Modbus TCP and publishes the
-readings to MQTT. While the broker is down, readings are buffered in SQLite.
+readings to MQTT. While the broker is down, readings wait in memory, then in SQLite.
 
 A C++17 learning project, built with an AI agent ([CLAUDE.md](CLAUDE.md)).
 
@@ -15,7 +15,7 @@ flowchart LR
   end
   queue["Bounded queue"]
   subgraph publisher["Publisher thread"]
-    buffer["SQLite buffer<br/>newest first"] --> mqtt["MQTT client<br/>zstd protobuf batches,<br/>QoS 1, delete after PUBACK"]
+    buffer["Buffer: memory, then SQLite<br/>oldest first"] --> mqtt["MQTT client<br/>zstd protobuf batches,<br/>QoS 1, delete after PUBACK"]
   end
   broker["Mosquitto<br/>readings + retained status"]
   inv --> client
@@ -54,8 +54,9 @@ All settings are flags; `--help` lists them with their defaults. Two are require
 build/default/sunspec-mqtt-bridge --host 192.168.1.50 --max-power-w 5000 --mqtt tcp://localhost:1883
 ```
 
-This reads the inverter every 5 s, buffers in `bridge.db`, and every 60 s sends what is
-buffered to `sunspec/readings`. Ctrl-C or SIGTERM stops it; unsent readings stay in the file and
+This reads the inverter every second and every 2 s sends what is buffered to `sunspec/readings`.
+Unsent readings wait in memory, up to a day's worth (`--memory-rows`), then in `bridge.db`; a crash
+loses those in memory. Ctrl-C or SIGTERM stops it; unsent readings are written to the file and
 go out on the next run. For a broker over TLS, use `--mqtt ssl://broker.example:8883`; the
 broker's certificate must be for that host and signed by a system CA or the one in `--ca-file`.
 The bridge proves who it is with `--client-cert` and `--client-key`; user names and passwords
