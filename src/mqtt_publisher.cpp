@@ -71,7 +71,7 @@ bool MqttPublisher::publish(const std::string& payload) {
 }
 
 std::size_t forward(Buffer& buffer, MqttPublisher& publisher, std::size_t batch) {
-  const auto records = buffer.newest(batch);
+  const auto records = buffer.oldest(batch);
   if (records.empty() ||
       !publisher.publish(encode_batch(records, std::chrono::system_clock::now()))) {
     return 0;

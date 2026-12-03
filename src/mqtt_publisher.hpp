@@ -56,7 +56,7 @@ class MqttPublisher {
   mqtt::async_client client_;
 };
 
-// Sends up to `batch` buffered readings, newest first, as one message, and
+// Sends up to `batch` buffered readings, oldest first, as one message, and
 // removes them once the broker acknowledged it. Returns how many were
 // removed: 0 when the buffer is empty or the broker didn't acknowledge.
 // Throws like MqttPublisher::publish().

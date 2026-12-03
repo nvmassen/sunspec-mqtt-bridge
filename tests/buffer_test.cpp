@@ -56,13 +56,13 @@ std::vector<std::string> payloads(const std::vector<Record>& records) {
 
 }  // namespace
 
-TEST_F(BufferTest, NewestFirst) {
+TEST_F(BufferTest, OldestFirst) {
   Buffer b(path(), 10);
   const auto a = b.push("a");
   b.push("b");
   const auto c = b.push("c");
   EXPECT_LT(a, c);
-  EXPECT_EQ(b.newest(2), (std::vector<Record>{{c, "c"}, {c - 1, "b"}}));
+  EXPECT_EQ(b.oldest(2), (std::vector<Record>{{a, "a"}, {a + 1, "b"}}));
 }
 
 TEST_F(BufferTest, RemoveAfterAcknowledge) {
@@ -71,7 +71,7 @@ TEST_F(BufferTest, RemoveAfterAcknowledge) {
   b.push("b");
   b.remove(a);
   b.remove(a);  // a second PUBACK for the same record is harmless
-  EXPECT_EQ(payloads(b.newest(10)), std::vector<std::string>{"b"});
+  EXPECT_EQ(payloads(b.oldest(10)), std::vector<std::string>{"b"});
   EXPECT_EQ(b.size(), 1U);
 }
 
@@ -80,7 +80,7 @@ TEST_F(BufferTest, FullBufferDropsTheOldest) {
   for (const char* p : {"1", "2", "3", "4", "5"}) {
     b.push(p);
   }
-  EXPECT_EQ(payloads(b.newest(10)), (std::vector<std::string>{"5", "4", "3"}));
+  EXPECT_EQ(payloads(b.oldest(10)), (std::vector<std::string>{"3", "4", "5"}));
   EXPECT_EQ(b.size(), 3U);
   EXPECT_EQ(b.dropped(), 2U);
 }
@@ -96,15 +96,61 @@ TEST_F(BufferTest, SurvivesARestartWithoutReusingSeq) {
     b.remove(last);
   }
   Buffer b(path(), 10);
-  EXPECT_EQ(payloads(b.newest(10)), std::vector<std::string>{"kept"});
+  EXPECT_EQ(payloads(b.oldest(10)), std::vector<std::string>{"kept"});
   EXPECT_GT(b.push("new"), last);
+}
+
+// While the broker keeps up, nothing reaches the file: no flash writes.
+TEST_F(BufferTest, NewestWaitInMemoryOldestSpillToTheFile) {
+  Buffer b(path(), 10, 2);
+  for (const char* p : {"1", "2", "3"}) {
+    b.push(p);
+  }
+  EXPECT_EQ(payloads(b.oldest(10)), (std::vector<std::string>{"1", "2", "3"}));
+  EXPECT_EQ(payloads(Buffer(path(), 10).oldest(10)), std::vector<std::string>{"1"});
+}
+
+// Oldest first across both: the file holds the start of an outage.
+TEST_F(BufferTest, FullOnBothDropsTheOldest) {
+  Buffer b(path(), 2, 2);
+  for (const char* p : {"1", "2", "3", "4", "5", "6"}) {
+    b.push(p);
+  }
+  EXPECT_EQ(payloads(b.oldest(3)), (std::vector<std::string>{"3", "4", "5"}));
+  EXPECT_EQ(b.size(), 4U);
+  EXPECT_EQ(b.dropped(), 2U);
+}
+
+// forward() reads a batch, then removes it after the PUBACK; a record that
+// spilled in between must still go.
+TEST_F(BufferTest, RemovesARecordThatSpilledAfterItWasRead) {
+  Buffer b(path(), 10, 1);
+  b.push("a");
+  const auto batch = b.oldest(1);
+  b.push("b");  // a spills
+  b.remove(batch.at(0).seq);
+  EXPECT_EQ(payloads(b.oldest(10)), std::vector<std::string>{"b"});
+}
+
+// A clean stop keeps everything, in order, and seqs carry on after it.
+TEST_F(BufferTest, FlushKeepsMemoryForTheNextRun) {
+  std::int64_t last = 0;
+  {
+    Buffer b(path(), 10, 10);
+    b.push("1");
+    last = b.push("2");
+    b.flush();
+  }
+  Buffer b(path(), 10, 10);
+  EXPECT_EQ(payloads(b.oldest(10)), (std::vector<std::string>{"1", "2"}));
+  EXPECT_GT(b.push("3"), last);
 }
 
 TEST_F(BufferTest, KeepsBinaryPayloadsIntact) {
   Buffer b(path(), 10);
   const std::string bytes("\x08\x00\xff\x80", 4);  // a NUL and invalid UTF-8
   b.push(bytes);
-  EXPECT_EQ(b.newest(1).at(0).payload, bytes);
+  EXPECT_EQ(b.oldest(1).at(0).payload, bytes);
 }
 
 TEST_F(BufferTest, RejectsWhatCannotWork) {
