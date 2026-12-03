@@ -106,8 +106,9 @@ void publish_loop(BoundedQueue<std::string>& in, Buffer& buffer, MqttPublisher& 
       continue;
     }
     if (in.closed()) {
-      // No last send: what is buffered survives in the file for the next run.
+      // No last send: the file keeps what is buffered for the next run.
       take_queued(in, buffer);
+      buffer.flush();
       return;
     }
     const auto now = Clock::now();

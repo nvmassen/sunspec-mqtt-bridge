@@ -38,7 +38,8 @@ void read_loop(ModbusClient& client, ReadingGuard& guard, std::chrono::milliseco
                BoundedQueue<std::string>& out, Stop& stop);
 
 // Moves queued readings into the buffer and, every `interval`, forwards the
-// buffer in batches of up to `batch`. Returns once `in` is closed and drained.
+// buffer in batches of up to `batch`. Returns once `in` is closed and drained
+// and the buffer flushed to its file.
 // Throws what the Buffer throws.
 void publish_loop(BoundedQueue<std::string>& in, Buffer& buffer, MqttPublisher& publisher,
                   std::chrono::milliseconds interval, std::size_t batch);

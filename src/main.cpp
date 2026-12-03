@@ -29,7 +29,7 @@ int run(int argc, const char* const* argv) {
   std::string host;
   std::uint16_t port = 1502;
   int unit = 1;
-  int poll_s = 5;
+  int poll_s = 1;
   bridge::ReadingGuard::Config guard;
   std::vector<double> voltage;
   bridge::MqttConfig mqtt{
@@ -38,10 +38,13 @@ int run(int argc, const char* const* argv) {
       "sunspec/readings",
       "sunspec/status",
   };
-  int interval_s = 60;
+  int interval_s = 2;
   std::size_t batch = 100;
   std::string buffer_path = "bridge.db";
   std::size_t buffer_rows = 100000;
+  // A day of readings at the default poll, about 12 MB: a broker outage of up
+  // to a day costs no flash writes.
+  std::size_t memory_rows = 86400;
 
   app.add_option("--host", host, "Inverter address")->required();
   app.add_option("--port", port, "Modbus TCP port")->capture_default_str();
@@ -81,6 +84,10 @@ int run(int argc, const char* const* argv) {
   app.add_option("--buffer-rows", buffer_rows, "Readings kept while the broker is unreachable")
       ->capture_default_str()
       ->check(CLI::PositiveNumber);
+  app.add_option("--memory-rows", memory_rows,
+                 "Unsent readings kept in memory before --buffer; lost on a crash")
+      ->capture_default_str()
+      ->check(CLI::Range(0, 1000000));
   CLI11_PARSE(app, argc, argv);
   // Paho takes other spellings too (mqtts://), but only ssl:// gets TLS
   // options here; anything else would fail at every send instead of now.
@@ -117,7 +124,7 @@ int run(int argc, const char* const* argv) {
   // thread runs, so a mistake ends the program at once with its reason.
   bridge::ModbusClient client(host, port, unit, std::chrono::seconds(2));
   bridge::ReadingGuard reading_guard(guard);
-  bridge::Buffer buffer(buffer_path, buffer_rows);
+  bridge::Buffer buffer(buffer_path, buffer_rows, memory_rows);
   bridge::MqttPublisher publisher(mqtt);
   bridge::BoundedQueue<std::string> queue(kQueueCapacity);
   bridge::Stop stop;

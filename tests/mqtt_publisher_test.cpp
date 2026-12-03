@@ -121,7 +121,7 @@ TEST(MqttPublisherTest, ThrowsWhileTheBrokerIsDown) {
 }
 
 // Readings taken while the broker is down wait in the buffer and arrive,
-// newest first, once it is back.
+// oldest first, once it is back.
 TEST(BrokerOutageTest, ReadingsWaitInTheBufferAndArriveWhenTheBrokerIsBack) {
   const TempFile file("outage_test");
   Buffer buffer(file.path(), 100);
@@ -141,7 +141,7 @@ TEST(BrokerOutageTest, ReadingsWaitInTheBufferAndArriveWhenTheBrokerIsBack) {
   Subscriber readings(broker.uri(), "readings");
   EXPECT_EQ(forward(buffer, publisher, 10), 3U);
   EXPECT_EQ(buffer.size(), 0U);
-  EXPECT_EQ(received_times(readings, 1), (std::vector<std::int64_t>{3, 2, 1}));
+  EXPECT_EQ(received_times(readings, 1), (std::vector<std::int64_t>{1, 2, 3}));
   // The restarted broker forgot everything; the reconnect said "online" again.
   EXPECT_EQ(retained_status(broker.uri()), "online");
 }
@@ -163,14 +163,14 @@ TEST(BrokerOutageTest, UnacknowledgedBatchStaysBuffered) {
   broker.resume();
 }
 
-// A long outage at volume: the buffer overflows, keeps the newest readings,
-// and drains them all in batches, each exactly once and newest first.
+// A long outage at volume: memory spills into the file, which overflows; the
+// newest readings are kept and drain in batches, each once and oldest first.
 TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
   constexpr std::int64_t kReadings = 2000;
   constexpr std::size_t kKept = 500;
   constexpr std::size_t kBatch = 100;
   const TempFile file("long_outage_test");
-  Buffer buffer(file.path(), kKept);
+  Buffer buffer(file.path(), kKept - 100, 100);
   for (std::int64_t t = 1; t <= kReadings; ++t) {
     buffer.push(reading(t));
   }
@@ -185,7 +185,7 @@ TEST(BrokerOutageTest, LongOutageKeepsTheNewestAndDeliversEachOnce) {
   }
   EXPECT_EQ(forward(buffer, publisher, kBatch), 0U);
   std::vector<std::int64_t> newest;
-  for (std::int64_t t = kReadings; t > kReadings - static_cast<std::int64_t>(kKept); --t) {
+  for (auto t = kReadings - static_cast<std::int64_t>(kKept) + 1; t <= kReadings; ++t) {
     newest.push_back(t);
   }
   EXPECT_EQ(received_times(readings, kKept / kBatch), newest);

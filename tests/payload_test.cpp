@@ -37,7 +37,7 @@ TEST(PayloadTest, BatchCarriesWhatConsumersNeed) {
   ASSERT_EQ(batch.readings_size(), 2);
   const auto& r = batch.readings(0);
   EXPECT_EQ(r.serial(), "7E1234");
-  EXPECT_EQ(r.time_ms(), 1764689050123);  // in the order given: newest first
+  EXPECT_EQ(r.time_ms(), 1764689050123);  // in the order given, not by time
   EXPECT_TRUE(r.has_ac_power_w());
   EXPECT_EQ(r.ac_power_w(), 0.0);
   EXPECT_EQ(r.state(), 4U);
